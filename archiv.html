@@ -1,0 +1,286 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="./">
+<title>Arena builds — Ältere Läufe</title>
+<link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%230a0b0f'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23ff2e88' stroke-width='2'/%3E%3Cg stroke='%2300ff9c' stroke-width='2.6' fill='none' stroke-linecap='square'%3E%3Cg transform='translate(-3.2,-3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg transform='translate(3.2,3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
+<style>
+ /* Bewusst EIN Erscheinungsbild, hell wie dunkel: das Blatt setzt seine Farben selbst.
+    Kontraste sind gegen den dunklen Grund geprueft -- Neon ist Akzent, nie Fliesstext. */
+ :root{--bg:#0a0b0f;--panel:#12141b;--panel2:#171a23;--line:#242938;--fg:#d7dbe3;
+        --dim:#79839a;--neon:#00ff9c;--mag:#ff2e88;--cy:#22d3ee;--amber:#ffc14d;
+        --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace}
+ *{box-sizing:border-box}
+ html{background:var(--bg)}
+ body{margin:0;color:var(--fg);background:
+      radial-gradient(1200px 600px at 12% -10%,rgba(0,255,156,.07),transparent 60%),
+      radial-gradient(900px 500px at 90% 0%,rgba(255,46,136,.06),transparent 55%),
+      var(--bg);
+      font:15px/1.55 var(--mono);letter-spacing:.01em;
+      background-attachment:fixed}
+ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.16;
+      background:repeating-linear-gradient(180deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px)}
+ .wrap{max-width:74rem;margin:0 auto;padding:0 1rem 5rem;position:relative;z-index:2}
+ header{position:sticky;top:0;z-index:6;
+      background:linear-gradient(180deg,rgba(10,11,15,.97),rgba(10,11,15,.86));
+      backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:.85rem 0 0}
+ header .wrap{padding-bottom:0}
+ h1{display:flex;align-items:center;gap:.6rem;font-size:1rem;margin:0 0 .25rem;
+     text-transform:uppercase;letter-spacing:.22em;color:var(--neon);
+     text-shadow:0 0 14px rgba(0,255,156,.45)}
+ h1 .logo{flex:0 0 auto;color:var(--neon);
+     filter:drop-shadow(0 0 6px rgba(0,255,156,.55))}
+ h1 .logo circle{stroke:var(--mag);filter:drop-shadow(0 0 5px rgba(255,46,136,.5))}
+ h1 span{display:inline-block}
+ h1 span::after{content:"";display:inline-block;width:.5rem;height:1em;margin-left:.35rem;
+     background:var(--mag);vertical-align:-.15em;animation:blink 1.2s steps(1) infinite}
+ @keyframes blink{50%{opacity:0}}
+ @media(prefers-reduced-motion:reduce){ h1 span::after{animation:none} }
+ .lead{color:var(--dim);font-size:.8rem;margin:0 0 .7rem}
+ .lead b{color:var(--cy);font-weight:600}
+ nav{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.75rem;scrollbar-width:thin}
+ nav a{flex:0 0 auto;padding:.3rem .7rem;border:1px solid var(--line);border-radius:2px;
+        text-decoration:none;color:var(--dim);font-size:.75rem;white-space:nowrap;
+        background:var(--panel);transition:.12s}
+ nav a:hover,nav a:focus{border-color:var(--neon);color:var(--neon);
+        box-shadow:0 0 0 1px rgba(0,255,156,.25),0 0 12px rgba(0,255,156,.18)}
+ nav a small{color:#4d566b;margin-left:.4rem}
+ section{margin:2.4rem 0 0;scroll-margin-top:9rem}
+ h2{font-size:.9rem;margin:0 0 .1rem;font-weight:600;color:var(--fg);
+     text-transform:uppercase;letter-spacing:.12em}
+ h2::before{content:"// ";color:var(--mag)}
+ p.setup{color:var(--dim);font-size:.75rem;margin:.15rem 0 .85rem;word-break:break-word}
+ p.setup::before{content:"$ ";color:var(--neon)}
+ .rowhead{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:1.25rem 0 .15rem}
+ .rowlab{font-size:.82rem;font-weight:600;color:var(--cy);letter-spacing:.04em;
+          text-decoration:none;scroll-margin-top:9rem}
+ .rowlab:hover{color:var(--neon)}
+ .rowhead{scroll-margin-top:9rem}
+ .strip{display:inline-flex;gap:3px}
+ .strip i{width:.8rem;height:.8rem;border-radius:1px;display:block}
+ .strip i.g{background:var(--neon);box-shadow:0 0 8px rgba(0,255,156,.55)}
+ .strip i.y{background:var(--amber);box-shadow:0 0 8px rgba(255,193,77,.45)}
+ .strip i.r{background:var(--mag);box-shadow:0 0 8px rgba(255,46,136,.5)}
+ .strip i.u{background:#232838}
+ .badge{font-size:.72rem;padding:.14rem .55rem;border-radius:2px;white-space:nowrap;
+         border:1px solid currentColor;letter-spacing:.06em}
+ .badge.g{color:var(--neon)} .badge.y{color:var(--amber)} .badge.r{color:var(--mag)}
+ .chips{display:grid;gap:.55rem;grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr))}
+ .card{border:1px solid var(--line);border-radius:3px;padding:.6rem .65rem .55rem;
+        background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .card .hd{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+ .card .rd{font-weight:800;font-size:.9rem;letter-spacing:.1em;text-transform:uppercase}
+ .card .sc{font-size:.78rem;color:var(--dim);white-space:nowrap}
+ .card.hi .sc{color:var(--neon)} .card.lo .sc{color:var(--mag)}
+ .card.mid .sc{color:var(--amber)} .card.v1 .sc{color:var(--cy)}
+ .card .warn{color:var(--amber);font-size:.68rem;line-height:1.3;margin-top:.25rem}
+ /* Zwei gleich breite, deutlich beschriftete Knoepfe. Mindesthoehe fuer den Daumen. */
+ .btns{display:grid;grid-template-columns:1fr 1fr;gap:.35rem;margin-top:.5rem}
+ .btn{display:flex;align-items:center;justify-content:center;min-height:2.35rem;
+       border:1px solid var(--line);border-radius:2px;text-decoration:none;
+       font-size:.72rem;font-weight:700;letter-spacing:.08em;background:var(--panel);
+       color:var(--fg);transition:.12s}
+ .btn.play{border-color:rgba(0,255,156,.45);color:var(--neon)}
+ .btn.play:hover,.btn.play:focus{background:rgba(0,255,156,.10);
+       box-shadow:0 0 14px rgba(0,255,156,.18)}
+ .btn.auto{border-color:rgba(255,46,136,.45);color:var(--mag)}
+ .btn.auto:hover,.btn.auto:focus{background:rgba(255,46,136,.10);
+       box-shadow:0 0 14px rgba(255,46,136,.18)}
+ @media(max-width:26rem){ .chips{grid-template-columns:1fr} }
+ .tabs{display:flex;gap:.3rem;margin:0 0 .7rem}
+ .tab{padding:.4rem .9rem;border:1px solid var(--line);border-bottom:none;
+       border-radius:3px 3px 0 0;text-decoration:none;color:var(--dim);font-size:.75rem;
+       font-weight:700;letter-spacing:.1em;background:var(--panel)}
+ .tab.on{color:var(--neon);border-color:rgba(0,255,156,.5);background:var(--panel2)}
+ .tab:hover{color:var(--cy)}
+ .kpis{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));
+        margin:.6rem 0}
+ .kpi{border:1px solid var(--line);border-radius:3px;padding:.7rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .kpi b{display:block;font-size:1.4rem;color:var(--cy);line-height:1.1}
+ .kpi span{color:var(--dim);font-size:.72rem}
+ .scroll{overflow-x:auto}
+ table{border-collapse:collapse;width:100%;font-size:.76rem;min-width:44rem}
+ th,td{text-align:right;padding:.32rem .5rem;border-bottom:1px solid var(--line);
+        white-space:nowrap}
+ th:first-child,td:first-child{text-align:left}
+ th{color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em;
+     font-size:.68rem}
+ td.ok{color:var(--neon)} td.bad{color:var(--mag)} td.dim{color:var(--dim)}
+ i.noop{color:var(--amber);font-style:normal}
+ .legend{color:var(--dim);font-size:.76rem;margin:2.5rem 0 0;border-top:1px solid var(--line);
+          padding-top:.85rem}
+ .legend b{color:var(--fg)} .legend code{color:var(--cy)}
+ .empty{color:var(--dim);font-style:italic}
+ /* Sticker-Wand: echte Aufkleberformen statt Textrahmen. Fixiert, hinter allem, ohne
+    Mausfang. Deckkraft niedrig -- Dekoration darf den Fliesstext nicht angreifen. */
+ .stickers{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;
+            opacity:.17;user-select:none;height:100%}
+ .stickers .st{position:absolute;transform:rotate(var(--r));transform-origin:center;
+    font-family:var(--mono);font-weight:800;text-transform:uppercase;
+    box-shadow:0 2px 0 rgba(0,0,0,.5)}
+ /* Blockaufkleber: schwarze Flaeche, zwei Zeilen, sehr fett -- die FCK-NZS-Form. */
+ .stickers .blk{display:flex;flex-direction:column;line-height:.92;padding:.3rem .5rem;
+    background:#0d0d10;color:#f2f4f8;border:2px solid #f2f4f8;letter-spacing:.02em;
+    font-size:clamp(.85rem,2vw,1.35rem)}
+ .stickers .blk.red{background:#c0142b;border-color:#0d0d10;color:#fff}
+ .stickers .blk i{font-style:normal}
+ /* Klebeband-Streifen: Parole in einer Zeile auf Farbflaeche. */
+ .stickers .tape{display:block;padding:.28rem .6rem;font-size:clamp(.6rem,1.3vw,.9rem);
+    letter-spacing:.08em;color:#fff;background:#0d0d10}
+ .stickers .tape.red{background:#c0142b}
+ .stickers .tape.blue{background:#1b4fd8}
+ .stickers .tape.yel{background:#f2c400;color:#0d0d10}
+ /* Runder Button. */
+ .stickers .circ{display:flex;align-items:center;justify-content:center;text-align:center;
+    width:5.6rem;height:5.6rem;border-radius:50%;background:#0d0d10;color:#f2f4f8;
+    border:3px solid #f2f4f8;padding:.4rem;position:relative;overflow:hidden}
+ .stickers .circ.red{background:#c0142b;border-color:#0d0d10}
+ .stickers .circ span{font-size:.5rem;line-height:1.15;letter-spacing:.04em}
+ /* Antifaschistische Aktion: zwei gegeneinander gekippte Fahnen im Kreis. */
+ .stickers .circ.aa{background:#f2f4f8;border-color:#0d0d10}
+ .stickers .circ.aa span{color:#0d0d10;position:relative;z-index:2;
+    align-self:flex-end;font-size:.42rem}
+ .stickers .circ.aa u{position:absolute;width:1.5rem;height:2.9rem;top:.45rem;
+    display:block;transform:skewX(-16deg)}
+ .stickers .circ.aa .f1{background:#0d0d10;left:1.1rem}
+ .stickers .circ.aa .f2{background:#c0142b;left:2.6rem}
+ @media(max-width:34rem){ .stickers{opacity:.13}
+   .stickers .circ{width:4.2rem;height:4.2rem} }
+ /* Podium */
+ .podium{display:grid;gap:.7rem;grid-template-columns:1fr}
+ .pod{position:relative;border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .pod .rank{position:absolute;top:.5rem;right:.7rem;font-size:2.4rem;font-weight:800;
+             line-height:1;opacity:.18}
+ .pod .who{font-size:.95rem;font-weight:700;letter-spacing:.05em;color:var(--cy)}
+ .pod .score{font-size:1.25rem;font-weight:800;margin:.15rem 0 .45rem;letter-spacing:.04em}
+ .pod .cfg{color:var(--dim);font-size:.72rem;margin:.5rem 0 .6rem;word-break:break-word}
+ .pod .acts{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+ .pod .acts a{padding:.28rem .6rem;border:1px solid var(--line);border-radius:2px;
+    text-decoration:none;color:var(--fg);font-size:.75rem;background:var(--panel)}
+ .pod .acts a:hover{border-color:var(--cy);color:var(--cy)}
+ .pod .acts .rd{color:#4d566b;font-size:.72rem;margin-left:auto}
+ .pod .shared{color:var(--amber);font-size:.7rem;font-weight:600;letter-spacing:.06em}
+ .pod.p1{border-color:var(--neon);box-shadow:0 0 0 1px rgba(0,255,156,.18),0 0 26px rgba(0,255,156,.10)}
+ .pod.p1 .score,.pod.p1 .rank{color:var(--neon)}
+ .pod.p2{border-color:var(--cy)} .pod.p2 .score,.pod.p2 .rank{color:var(--cy)}
+ .pod.p3{border-color:var(--amber)} .pod.p3 .score,.pod.p3 .rank{color:var(--amber)}
+ @media(min-width:52rem){ .podium{grid-template-columns:repeat(3,1fr)} }
+ @media(min-width:48rem){ .chips{grid-template-columns:repeat(auto-fill,minmax(12.5rem,1fr))} }
+ @media(prefers-reduced-motion:no-preference){ a.chip,a.pl,nav a{transition:.12s ease} }
+ /* v3: event strip, throughput table, title wall. The strip container is named
+    `.evstrip`, not `.strip` -- `.strip` above is already the round-badge dot row
+    (inline-flex); reusing the name here would have bled `position:relative;height:14px`
+    into that unrelated element. */
+ .evstrip{position:relative;height:14px;background:#222;margin:4px 0}
+ .ev{position:absolute;top:0;width:6px;height:14px}
+ .ev.compaction{background:#ffd400}
+ .ev.http{background:#e0202f;color:#fff;font-size:9px;width:auto;padding:0 2px}
+ .ev.exit{background:#fff;color:#000;font-size:9px;width:auto}
+ /* erstes Schreiben einer Datei (Spec 6, Quelle Runner) -- gruen, schmal, damit es sich von
+    den Proxy-Markern unterscheidet, die aus einer anderen Uhr stammen */
+ .ev.write{background:#3ddc84;width:3px}
+ .tp tr.warn td{background:#3a2f00}
+ .titlewall{display:flex;flex-wrap:wrap;gap:8px}
+ .titlewall img{width:160px}
+ .cap-noop{opacity:.4}
+ .shots{display:flex;gap:4px;margin:.3rem 0}
+ .shots img{border-radius:2px}
+</style>
+<div class="stickers" aria-hidden="true"><b style="left:1%;top:16%;--r:-9deg" class="st blk blk"><i>FCK</i><i>NZS</i></b><b style="left:77%;top:13%;--r:4deg" class="st tape red">KEIN MENSCH IST ILLEGAL</b><b style="left:2%;top:30%;--r:-4deg" class="st circ blk"><span>GOOD NIGHT WHITE PRIDE</span></b><b style="left:86%;top:27%;--r:8deg" class="st circ aa"><u class="f1"></u><u class="f2"></u><span>ANTIFASCHISTISCHE AKTION</span></b><b style="left:4%;top:44%;--r:-7deg" class="st tape red">NO PASARÁN</b><b style="left:79%;top:41%;--r:6deg" class="st blk red"><i>NAZIS</i><i>RAUS</i></b><b style="left:0%;top:57%;--r:-12deg" class="st tape blue">REFUGEES WELCOME</b><b style="left:88%;top:54%;--r:3deg" class="st circ red"><span>ALERTA ANTIFASCISTA</span></b><b style="left:3%;top:70%;--r:-6deg" class="st blk blk"><i>KEIN</i><i>FUSSBREIT</i></b><b style="left:76%;top:67%;--r:-5deg" class="st tape yel">NIE WIEDER</b><b style="left:1%;top:83%;--r:9deg" class="st blk blk"><i>FCK</i><i>AFD</i></b><b style="left:85%;top:80%;--r:-8deg" class="st tape blue">SOLIDARITÄT STATT HETZE</b><b style="left:5%;top:96%;--r:4deg" class="st circ blk"><span>KEIN ORT FÜR NAZIS</span></b><b style="left:80%;top:93%;--r:7deg" class="st tape yel">LOVE MUSIC HATE FASCISM</b><b style="left:2%;top:109%;--r:-6deg" class="st blk blk"><i>BLOCK</i><i>THE FASH</i></b><b style="left:87%;top:106%;--r:5deg" class="st circ aa"><u class="f1"></u><u class="f2"></u><span>ANTIFASCHISTISCHE AKTION</span></b><b style="left:4%;top:122%;--r:-4deg" class="st tape red">HALTUNG ZEIGEN</b><b style="left:78%;top:119%;--r:-8deg" class="st blk blk"><i>KEIN</i><i>VERGESSEN</i></b><b style="left:1%;top:135%;--r:6deg" class="st circ red"><span>KIEZ BLEIBT SOLIDARISCH</span></b><b style="left:84%;top:132%;--r:-5deg" class="st tape yel">WEHRET DEN ANFÄNGEN</b></div>
+<header><div class="wrap">
+<h1 id="top"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" class="logo"><circle cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" stroke-width="2"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="square" fill="none"><g transform="translate(-3.2,-3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g transform="translate(3.2,3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g></g></svg><span>Ältere Läufe</span></h1>
+<p class="lead"><b>68</b> bewertete Builds aus <b>6</b> L&auml;ufen.
+Jede Runde unter eigener URL; die Bewertung stammt vom Grader, nicht vom Augenschein.</p>
+<div class="tabs"><a class="tab" href="index.html">BUILDS</a><a class="tab" href="bericht.html">BERICHT</a><a class="tab" href="analytics.html">TRACES &amp; ANALYTICS</a><a class="tab on" href="archiv.html">&Auml;LTERE L&Auml;UFE</a></div><div class="tabs sub"><a class="tab on" href="archiv.html">ARCHIV BUILDS</a><a class="tab" href="archiv-analytics.html">ANALYTICS &Auml;LTERE L&Auml;UFE</a></div>
+<nav><a href="#podium">Spitzenreiter<small>top 3</small></a><a href="#s-j-20260909t163414">J-20260909T163414<small>1 Zeile</small></a><a href="#s-i-20260909t085125">I-20260909T085125<small>1 Zeile</small></a><a href="#s-h-20260909t003403">H-20260909T003403<small>8 Zeilen</small></a><a href="#s-g-20260908t220038">G-20260908T220038<small>2 Builds</small></a><a href="#s-f-20260908t205545">F-20260908T205545<small>1 Build</small></a><a href="#s-e-20260908t203536">E-20260908T203536<small>1 Build</small></a></nav>
+</div></header>
+<div class="wrap">
+<section id="podium"><h2>Spitzenreiter</h2><p class="setup">bester Build je Zeile &mdash; sortiert nach Gate, dann Checkliste; bei enger Spanne geteilter Platz</p><div class="podium">
+<div class="pod p1"><div class="rank">1</div><div class="who">hermes-claude-opus-5</div><div class="score">6/6 &middot; 24/24 &middot; Sieg</div><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><div class="cfg">hermes · claude-opus-5</div><div class="acts"><a href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r6/index.html?autoplay=0">spielen</a><a href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r6/index.html?autoplay=1">&#9654; autoplay</a><a class="btn vote" data-vote="hermes-claude-opus-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-claude-opus-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a><span class="rd">r6</span></div></div>
+<div class="pod p2"><div class="rank">2</div><div class="who">cc-fable-5-1</div><div class="score">6/6 &middot; 23/24 &middot; Sieg <span class="shared">geteilt</span></div><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><div class="cfg">claude-code · claude-fable-5-1</div><div class="acts"><a href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r6/index.html?autoplay=0">spielen</a><a href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r6/index.html?autoplay=1">&#9654; autoplay</a><a class="btn vote" data-vote="cc-fable-5-1" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20cc-fable-5-1" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a><span class="rd">r6</span></div></div>
+<div class="pod p2"><div class="rank">2</div><div class="who">cc-opus-5</div><div class="score">6/6 &middot; 23/24 &middot; Sieg <span class="shared">geteilt</span></div><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><div class="cfg">claude-code · claude-opus-5</div><div class="acts"><a href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r6/index.html?autoplay=0">spielen</a><a href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r6/index.html?autoplay=1">&#9654; autoplay</a><a class="btn vote" data-vote="cc-opus-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20cc-opus-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a><span class="rd">r6</span></div></div>
+</div></section>
+<h2>antifa_survivors_v2</h2>
+<section id="s-j-20260909t163414"><h2>antifa_survivors_v2 &mdash; Wettlauf J-20260909T163414</h2>
+<div class="rowhead" id="s-hermes-qwen-prune-low"><a class="rowlab" href="#s-hermes-qwen-prune-low">hermes-qwen-prune-low</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="r" title="R2: gate 0/6"></i></span><span class="badge r">0/6 &middot; 0/24</span><a class="btn vote" data-vote="hermes-qwen-prune-low" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-qwen-prune-low" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune 28000 · attempts 6</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/J-20260909T163414--hermes-qwen-prune-low/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/J-20260909T163414--hermes-qwen-prune-low/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r2</span><span class="sc">0/6 · 0/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/J-20260909T163414--hermes-qwen-prune-low/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/J-20260909T163414--hermes-qwen-prune-low/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<a class="top" href="#top">&uarr; nach oben</a></section>
+<section id="s-i-20260909t085125"><h2>antifa_survivors_v2 &mdash; Wettlauf I-20260909T085125</h2>
+<div class="rowhead" id="s-hermes-qwen-prune28k"><a class="rowlab" href="#s-hermes-qwen-prune28k">hermes-qwen-prune28k</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i></span><span class="badge g">6/6 &middot; 17/24</span><a class="btn vote" data-vote="hermes-qwen-prune28k" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-qwen-prune28k" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune 28000 · attempts 6</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 14/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 17/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 17/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r6</span><span class="sc">6/6 · 17/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/I-20260909T085125--hermes-qwen-prune28k/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<a class="top" href="#top">&uarr; nach oben</a></section>
+<section id="s-h-20260909t003403"><h2>antifa_survivors_v2 &mdash; Wettlauf H-20260909T003403</h2>
+<div class="rowhead" id="s-cc-fable-5-1"><a class="rowlab" href="#s-cc-fable-5-1">cc-fable-5-1</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><span class="badge g">6/6 &middot; 23/24 · Sieg</span><a class="btn vote" data-vote="cc-fable-5-1" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20cc-fable-5-1" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">claude-code · claude-fable-5-1</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 16/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 18/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r6</span><span class="sc">6/6 · 23/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r7</span><span class="sc">6/6 · 23/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-fable-5-1/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-cc-opus-5"><a class="rowlab" href="#s-cc-opus-5">cc-opus-5</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><span class="badge g">6/6 &middot; 22/24 · Sieg</span><a class="btn vote" data-vote="cc-opus-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20cc-opus-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">claude-code · claude-opus-5</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 15/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 19/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r6</span><span class="sc">6/6 · 23/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r7</span><span class="sc">6/6 · 22/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-opus-5/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-cc-sonnet-5"><a class="rowlab" href="#s-cc-sonnet-5">cc-sonnet-5</a><span class="strip"><i class="r" title="R1: gate 2/6"></i><i class="r" title="R2: gate 2/6"></i><i class="r" title="R3: gate 2/6"></i><i class="r" title="R4: gate 2/6"></i><i class="r" title="R5: gate 2/6"></i><i class="r" title="R6: gate 2/6"></i><i class="r" title="R7: gate 2/6"></i></span><span class="badge r">2/6 &middot; 19/24</span><a class="btn vote" data-vote="cc-sonnet-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20cc-sonnet-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">claude-code · claude-sonnet-5</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">r1</span><span class="sc">2/6 · 8/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r2</span><span class="sc">2/6 · 9/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r3</span><span class="sc">2/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r4</span><span class="sc">2/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r5</span><span class="sc">2/6 · 16/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r6</span><span class="sc">2/6 · 19/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r7</span><span class="sc">2/6 · 19/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--cc-sonnet-5/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-hermes-claude-fable-5-1"><a class="rowlab" href="#s-hermes-claude-fable-5-1">hermes-claude-fable-5-1</a><span class="strip"><i class="r" title="R1: gate 2/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><span class="badge g">6/6 &middot; 20/24 · Sieg</span><a class="btn vote" data-vote="hermes-claude-fable-5-1" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-claude-fable-5-1" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · claude-fable-5-1</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">r1</span><span class="sc">2/6 · 9/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 16/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 16/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r6</span><span class="sc">6/6 · 20/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r7</span><span class="sc">6/6 · 20/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-fable-5-1/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-hermes-claude-haiku-4-5"><a class="rowlab" href="#s-hermes-claude-haiku-4-5">hermes-claude-haiku-4-5</a><span class="strip"><i class="r" title="R1: gate 2/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="y" title="R6: gate 4/6"></i><i class="r" title="R7: gate 1/6"></i></span><span class="badge r">1/6 &middot; 0/24</span><a class="btn vote" data-vote="hermes-claude-haiku-4-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-claude-haiku-4-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · claude-haiku-4-5-20251001</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">r1</span><span class="sc">2/6 · 7/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 13/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card mid"><div class="hd"><span class="rd">r6</span><span class="sc">4/6 · 13/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r7</span><span class="sc">1/6 · 0/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-haiku-4-5/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-hermes-claude-opus-5"><a class="rowlab" href="#s-hermes-claude-opus-5">hermes-claude-opus-5</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="g" title="R4: gate 6/6"></i><i class="g" title="R5: gate 6/6"></i><i class="g" title="R6: gate 6/6"></i><i class="g" title="R7: gate 6/6"></i></span><span class="badge g">6/6 &middot; 24/24 · Sieg</span><a class="btn vote" data-vote="hermes-claude-opus-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-claude-opus-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · claude-opus-5</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r4</span><span class="sc">6/6 · 17/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r5</span><span class="sc">6/6 · 20/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r6</span><span class="sc">6/6 · 24/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r7</span><span class="sc">6/6 · 24/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-opus-5/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-hermes-claude-sonnet-5"><a class="rowlab" href="#s-hermes-claude-sonnet-5">hermes-claude-sonnet-5</a><span class="strip"><i class="r" title="R1: gate 2/6"></i><i class="r" title="R2: gate 2/6"></i><i class="r" title="R3: gate 2/6"></i><i class="r" title="R4: gate 2/6"></i><i class="r" title="R5: gate 2/6"></i><i class="r" title="R6: gate 2/6"></i><i class="r" title="R7: gate 2/6"></i></span><span class="badge r">2/6 &middot; 20/24</span><a class="btn vote" data-vote="hermes-claude-sonnet-5" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-claude-sonnet-5" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · claude-sonnet-5</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">r1</span><span class="sc">2/6 · 9/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r2</span><span class="sc">2/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r3</span><span class="sc">2/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r4</span><span class="sc">2/6 · 14/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r5</span><span class="sc">2/6 · 16/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r6</span><span class="sc">2/6 · 18/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r7</span><span class="sc">2/6 · 20/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-claude-sonnet-5/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<div class="rowhead" id="s-hermes-qwen"><a class="rowlab" href="#s-hermes-qwen">hermes-qwen</a><span class="strip"><i class="g" title="R1: gate 6/6"></i><i class="g" title="R2: gate 6/6"></i><i class="g" title="R3: gate 6/6"></i><i class="r" title="R4: gate 2/6"></i><i class="r" title="R5: gate 2/6"></i><i class="y" title="R6: gate 4/6"></i><i class="y" title="R7: gate 3/6"></i></span><span class="badge y">3/6 &middot; 9/24</span><a class="btn vote" data-vote="hermes-qwen" href="https://github.com/edrethardo/antifa-survivors-arena/issues?q=%5Bvote%5D%20hermes-qwen" target="_blank" rel="noopener">&#9733; STIMMEN <span class="cnt"></span></a></div>
+<p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune aus</p>
+<div class="chips"><div class="card hi"><div class="hd"><span class="rd">r1</span><span class="sc">6/6 · 8/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r2</span><span class="sc">6/6 · 11/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card hi"><div class="hd"><span class="rd">r3</span><span class="sc">6/6 · 12/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r3/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r3/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r4</span><span class="sc">2/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r4/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r4/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r5</span><span class="sc">2/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r5/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r5/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card mid"><div class="hd"><span class="rd">r6</span><span class="sc">4/6 · 10/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r6/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r6/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card mid"><div class="hd"><span class="rd">r7</span><span class="sc">3/6 · 9/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r7/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/H-20260909T003403--hermes-qwen/r7/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div>
+<a class="top" href="#top">&uarr; nach oben</a></section>
+<h2>antifa_survivors_v2</h2>
+<section id="s-g-20260908t220038"><h2>antifa_survivors_v2 &mdash; G-20260908T220038</h2><div class="rowhead"><span class="strip"><i class="r" title="R1: gate 2/6"></i><i class="r" title="R2: gate 0/6"></i></span><span class="badge r">0/6 &middot; 0/24</span></div>
+<p class="setup">hermes · Qwen3.8-27B-Instruct</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">r1</span><span class="sc">2/6 · 9/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/G-20260908T220038/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/G-20260908T220038/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div><div class="card lo"><div class="hd"><span class="rd">r2</span><span class="sc">0/6 · 0/24</span></div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/G-20260908T220038/r2/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/G-20260908T220038/r2/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div><a class="top" href="#top">&uarr; nach oben</a></section>
+<section id="s-f-20260908t205545"><h2>antifa_survivors_v2 &mdash; F-20260908T205545</h2>
+<p class="setup">hermes · Qwen3.8-27B-Instruct</p>
+<div class="chips"><div class="card lo"><div class="hd"><span class="rd">salvage</span><span class="sc">2/6 · 10/24</span></div><div class="warn">Bergung, kein Rundenergebnis</div><div class="btns"><a class="btn play" href="builds/antifa_survivors_v2/F-20260908T205545/salvage/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors_v2/F-20260908T205545/salvage/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div><a class="top" href="#top">&uarr; nach oben</a></section>
+<h2>antifa_survivors</h2>
+<section id="s-e-20260908t203536"><h2>antifa_survivors &mdash; E-20260908T203536</h2><div class="rowhead"><span class="strip"><i class="y" title="R1: gate 4/6"></i></span></div>
+<div class="chips"><div class="card v1"><div class="hd"><span class="rd">r1</span><span class="sc">v1 rung 4/6</span></div><div class="warn">v1-Leiter, nicht mit v2 vergleichbar</div><div class="btns"><a class="btn play" href="builds/antifa_survivors/E-20260908T203536/r1/index.html?autoplay=0">SPIELEN</a><a class="btn auto" href="builds/antifa_survivors/E-20260908T203536/r1/index.html?autoplay=1">&#9654; AUTOPLAY</a></div></div></div><a class="top" href="#top">&uarr; nach oben</a></section>
+<p class="legend">
+<b>Gate 0&ndash;6</b> &mdash; Spielbarkeit, jede Runde neu verdient.
+<b>0&ndash;24</b> &mdash; Checkliste, was vom Spiel beobachtet wurde.
+Ein Klick auf die Kachel spielt den Build (<code>?autoplay=0</code>, du steuerst),
+&#9654; startet ihn so, wie der Grader ihn f&auml;hrt (<code>?autoplay=1</code>).</p></div><script>
+(function(){
+  var REPO='edrethardo/antifa-survivors-arena', KEY='arena-votes-'+REPO;
+  function paint(map){
+    document.querySelectorAll('[data-vote]').forEach(function(el){
+      var n=map[el.getAttribute('data-vote')];
+      var b=el.querySelector('.cnt');
+      if(b) b.textContent = (n===undefined?'':n);
+      if(n>0) el.classList.add('has');
+    });
+    var rank=Object.keys(map).sort(function(a,b){return map[b]-map[a];});
+    var box=document.getElementById('voteboard');
+    if(box&&rank.length){
+      box.innerHTML=rank.slice(0,5).map(function(k,i){
+        return '<li><span>'+(i+1)+'</span><b>'+k+'</b><i>'+map[k]+'</i></li>';}).join('');
+    }
+  }
+  try{var c=sessionStorage.getItem(KEY); if(c){paint(JSON.parse(c)); return;}}catch(e){}
+  fetch('https://api.github.com/repos/'+REPO+'/issues?labels=vote&state=all&per_page=100')
+    .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+    .then(function(list){
+      var map={};
+      list.forEach(function(i){
+        var m=/^\[vote\]\s*(.+)$/.exec(i.title||'');
+        if(m) map[m[1].trim()]=(i.reactions&&i.reactions['+1'])||0;
+      });
+      try{sessionStorage.setItem(KEY,JSON.stringify(map));}catch(e){}
+      paint(map);
+    })
+    .catch(function(){ /* Zaehler bleiben leer, Knoepfe funktionieren weiter */ });
+})();
+</script>

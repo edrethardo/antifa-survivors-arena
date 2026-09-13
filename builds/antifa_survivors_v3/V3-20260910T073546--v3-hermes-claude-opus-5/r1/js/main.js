@@ -1,0 +1,139 @@
+/* Antifa Survivors - bootstrap, fixed-timestep loop, input routing. */
+(function (global) {
+  'use strict';
+
+  var canvas = document.getElementById('game');
+  var game = new Game(canvas);
+  var renderer = new Renderer(canvas, game);
+
+  /* ---------------------------------------------------------- query flags */
+  var apParam = U.query('autoplay');
+  game.autoplayOn = (apParam === '1' || apParam === 'true');
+
+  /* --------------------------------------------------------------- resize */
+  function resize() {
+    var w = global.innerWidth;
+    var h = global.innerHeight;
+    // visualViewport is more accurate on iOS Safari with the dynamic toolbar
+    if (global.visualViewport) {
+      w = Math.round(global.visualViewport.width);
+      h = Math.round(global.visualViewport.height);
+    }
+    var dpr = Math.min(global.devicePixelRatio || 1, 2.5);
+    renderer.resize(w, h, dpr);
+    game.snapCamera();
+  }
+  global.addEventListener('resize', resize);
+  global.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
+  if (global.visualViewport) global.visualViewport.addEventListener('resize', resize);
+  resize();
+
+  /* ------------------------------------------------------------ interaction */
+
+  Input.attach(canvas);
+
+  function startRun() {
+    if (game.mode === 'running') return false;
+    game.start();
+    game.snapCamera();
+    return true;
+  }
+
+  function unlockAudio() {
+    if (global.Audio2 && Audio2.unlock) Audio2.unlock();
+  }
+
+  /* A generic "confirm" gesture: starts a run from title, restarts from ended,
+   * otherwise falls through to the level-up panel. */
+  function confirmGesture(point) {
+    unlockAudio();
+    if (game.mode === 'title') { startRun(); return true; }
+    if (game.mode === 'ended') {
+      game.toTitle();
+      // going straight back into a run keeps unattended measurement going
+      game.start();
+      game.snapCamera();
+      return true;
+    }
+    if (game.pendingOptions && point) {
+      var rects = (game.uiRects && game.uiRects.options) || [];
+      for (var i = 0; i < rects.length; i++) {
+        var r = rects[i];
+        if (point.x >= r.x && point.x <= r.x + r.w && point.y >= r.y && point.y <= r.y + r.h) {
+          game.chooseUpgrade(r.i);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Input.on('press', function (code) {
+    unlockAudio();
+    if (code === 'Enter' || code === 'Space' || code === 'NumpadEnter') {
+      confirmGesture(null);
+      return;
+    }
+    if (code === 'KeyM') {
+      if (global.Audio2 && Audio2.toggleMute) Audio2.toggleMute();
+      return;
+    }
+    if (game.pendingOptions) {
+      var n = -1;
+      if (code.indexOf('Digit') === 0) n = parseInt(code.slice(5), 10) - 1;
+      else if (code.indexOf('Numpad') === 0) n = parseInt(code.slice(6), 10) - 1;
+      if (n >= 0 && n < game.pendingOptions.length) game.chooseUpgrade(n);
+    }
+  });
+
+  Input.on('tap', function (p) {
+    unlockAudio();
+    // HUD buttons first
+    var btns = (game.uiRects && game.uiRects.buttons) || [];
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
+        if (b.id === 'mute' && global.Audio2 && Audio2.toggleMute) Audio2.toggleMute();
+        return;
+      }
+    }
+    confirmGesture(p);
+  });
+
+  /* ------------------------------------------------------------- main loop */
+
+  var acc = 0;
+  var last = performance.now();
+  var MAX_STEPS = 5;
+
+  function loop(now) {
+    var dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.25) dt = 0.25;      // tab was backgrounded; do not spiral
+    acc += dt;
+    var steps = 0;
+    while (acc >= STEP && steps < MAX_STEPS) {
+      game.step(STEP);
+      acc -= STEP;
+      steps++;
+    }
+    if (steps === MAX_STEPS) acc = 0;
+
+    renderer.frame();
+    game.publish();
+    if (global.Audio2 && Audio2.update) Audio2.update(dt, game);
+
+    requestAnimationFrame(loop);
+  }
+
+  game.publish();
+  requestAnimationFrame(loop);
+
+  /* Under ?autoplay=1 the AudioContext is created as soon as the browser
+   * allows; some engines permit it without a gesture. Harmless if it fails. */
+  if (game.autoplayOn) {
+    setTimeout(function () { unlockAudio(); }, 60);
+  }
+
+  global.__game = game;
+})(window);

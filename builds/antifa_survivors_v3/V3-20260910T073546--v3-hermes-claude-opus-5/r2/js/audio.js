@@ -1,0 +1,547 @@
+/* Antifa Survivors - procedural punk rock soundtrack + SFX.
+ *
+ * Everything is synthesised: oscillator bass, noise drums through filters,
+ * distorted power chords via a WaveShaperNode. No audio files.
+ *
+ * Structure: a step sequencer at 170-200 bpm running 16th notes. Sections are
+ * declared data (AUDIO_CFG.sections) so intensity can be switched by the game
+ * without touching the scheduler. The scheduler runs on a lookahead timer, not
+ * the animation frame, so the beat does not drift with rendering load.
+ */
+(function (global) {
+  'use strict';
+
+  var AUDIO_CFG = {
+    bpmTitle: 172,
+    bpmRun: 178,
+    bpmBoss: 196,
+    lookahead: 0.10,        // seconds of events scheduled ahead
+    tickMs: 25,             // scheduler wake interval
+    master: 0.34,
+
+    /* Chord roots, semitones from A1. Classic three-chord punk turnarounds. */
+    progressions: {
+      title: [0, 0, 5, 5, 7, 7, 5, 5],
+      verse: [0, 0, 0, 0, 5, 5, 7, 7],
+      chorus: [7, 7, 5, 5, 0, 0, 3, 3],
+      boss: [0, 0, -2, -2, 3, 3, 5, 5],
+      death: [0, -1, -3, -5]
+    },
+
+    /* Drum patterns over 16 steps. 1 = hit, 2 = accent. */
+    drums: {
+      title:  { kick: [2,0,0,0, 1,0,0,0, 2,0,0,0, 1,0,1,0],
+                snare:[0,0,0,0, 2,0,0,0, 0,0,0,0, 2,0,0,0],
+                hat:  [1,0,1,0, 1,0,1,0, 1,0,1,0, 1,0,1,1] },
+      /* d-beat: the punk pattern, kick on 1 and the and-of-2 */
+      verse:  { kick: [2,0,0,1, 0,0,1,0, 2,0,0,1, 0,0,1,0],
+                snare:[0,0,0,0, 2,0,0,0, 0,0,0,0, 2,0,0,1],
+                hat:  [1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1] },
+      chorus: { kick: [2,0,1,0, 1,0,1,0, 2,0,1,0, 1,0,1,1],
+                snare:[0,0,0,0, 2,0,0,1, 0,0,0,0, 2,0,1,0],
+                hat:  [2,1,1,1, 2,1,1,1, 2,1,1,1, 2,1,1,1] },
+      boss:   { kick: [2,1,1,1, 2,1,1,1, 2,1,1,1, 2,1,1,1],
+                snare:[0,0,2,0, 2,0,0,2, 0,0,2,0, 2,0,2,2],
+                hat:  [2,1,2,1, 2,1,2,1, 2,1,2,1, 2,2,2,2] }
+    },
+
+    /* Bass note pattern per 16 steps: index into the chord, or -1 for rest. */
+    bass: {
+      title:  [0,-1,0,-1, 0,-1,0,0, 0,-1,0,-1, 0,0,0,-1],
+      verse:  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],   // straight eights, driving
+      chorus: [0,0,0,0, 0,0,7,0, 0,0,0,0, 0,0,7,7],
+      boss:   [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]
+    },
+
+    /* Guitar: which steps get a distorted power chord stab. */
+    guitar: {
+      title:  [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,1,0],
+      verse:  [1,0,1,0, 1,0,1,0, 1,0,1,0, 1,0,1,0],
+      chorus: [1,1,0,1, 1,0,1,0, 1,1,0,1, 1,0,1,1],
+      boss:   [1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1]
+    },
+
+    sections: {
+      title:  { drums: 'title',  bass: 'title',  guitar: 'title',  prog: 'title',  gain: 0.85, bpm: 'bpmTitle' },
+      verse:  { drums: 'verse',  bass: 'verse',  guitar: 'verse',  prog: 'verse',  gain: 1.0,  bpm: 'bpmRun' },
+      chorus: { drums: 'chorus', bass: 'chorus', guitar: 'chorus', prog: 'chorus', gain: 1.05, bpm: 'bpmRun' },
+      boss:   { drums: 'boss',   bass: 'boss',   guitar: 'boss',   prog: 'boss',   gain: 1.12, bpm: 'bpmBoss' }
+    }
+  };
+
+  var ctx = null;
+  var master = null, musicBus = null, sfxBus = null, comp = null;
+  var noiseBuf = null;
+  var shaper = null;
+  var started = false;
+  var muted = false;
+  var section = 'title';
+  var wantSection = 'title';
+  var step = 0;
+  var bar = 0;
+  var nextNoteTime = 0;
+  var timerId = null;
+  var accentUntil = 0;      // temporary chorus lift after a level-up
+  var stinger = 0;
+
+  /* ------------------------------------------------------------- utilities */
+
+  function midiHz(semitonesFromA1) {
+    // A1 = 55 Hz
+    return 55 * Math.pow(2, semitonesFromA1 / 12);
+  }
+
+  function makeNoiseBuffer() {
+    var len = Math.floor(ctx.sampleRate * 2);
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  /* Asymmetric soft-clip curve: the distortion that makes it read as guitar. */
+  function makeCurve(amount) {
+    var n = 1024, curve = new Float32Array(n), k = amount;
+    for (var i = 0; i < n; i++) {
+      var x = (i * 2) / n - 1;
+      curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x));
+    }
+    return curve;
+  }
+
+  function noiseSource() {
+    var s = ctx.createBufferSource();
+    s.buffer = noiseBuf;
+    s.loop = true;
+    return s;
+  }
+
+  /* ------------------------------------------------------------ instruments */
+
+  function kick(t, accent) {
+    var o = ctx.createOscillator();
+    var g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(accent ? 155 : 130, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+    var v = accent ? 0.95 : 0.7;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);
+    o.connect(g); g.connect(musicBus);
+    o.start(t); o.stop(t + 0.22);
+
+    // click transient
+    var c = ctx.createOscillator(), cg = ctx.createGain();
+    c.type = 'square'; c.frequency.setValueAtTime(900, t);
+    cg.gain.setValueAtTime(0.10, t);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.015);
+    c.connect(cg); cg.connect(musicBus);
+    c.start(t); c.stop(t + 0.02);
+  }
+
+  function snare(t, accent) {
+    var s = noiseSource();
+    var bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1750; bp.Q.value = 0.7;
+    var hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 420;
+    var g = ctx.createGain();
+    var v = accent ? 0.55 : 0.36;
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (accent ? 0.17 : 0.12));
+    s.connect(bp); bp.connect(hp); hp.connect(g); g.connect(musicBus);
+    s.start(t); s.stop(t + 0.2);
+
+    // body tone
+    var o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(196, t);
+    o.frequency.exponentialRampToValueAtTime(150, t + 0.07);
+    og.gain.setValueAtTime(v * 0.5, t);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    o.connect(og); og.connect(musicBus);
+    o.start(t); o.stop(t + 0.1);
+  }
+
+  function hat(t, accent) {
+    var s = noiseSource();
+    var hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 7200;
+    var g = ctx.createGain();
+    var v = accent ? 0.20 : 0.10;
+    var dur = accent ? 0.07 : 0.035;
+    g.gain.setValueAtTime(v, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(hp); hp.connect(g); g.connect(musicBus);
+    s.start(t); s.stop(t + dur + 0.02);
+  }
+
+  function crash(t) {
+    var s = noiseSource();
+    var hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 4200;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.30, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+    s.connect(hp); hp.connect(g); g.connect(musicBus);
+    s.start(t); s.stop(t + 0.95);
+  }
+
+  function bassNote(t, semi, dur) {
+    var o = ctx.createOscillator();
+    var o2 = ctx.createOscillator();
+    var g = ctx.createGain();
+    var lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1600, t);
+    lp.frequency.exponentialRampToValueAtTime(420, t + dur);
+    o.type = 'sawtooth';
+    o2.type = 'square';
+    var f = midiHz(semi);
+    o.frequency.setValueAtTime(f, t);
+    o2.frequency.setValueAtTime(f * 0.5, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.26, t + 0.008);
+    g.gain.setValueAtTime(0.26, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(lp); o2.connect(lp); lp.connect(g); g.connect(musicBus);
+    o.start(t); o.stop(t + dur + 0.02);
+    o2.start(t); o2.stop(t + dur + 0.02);
+  }
+
+  /* Power chord: root + fifth + octave, straight into the WaveShaper. */
+  function chord(t, semi, dur, vel) {
+    var g = ctx.createGain();
+    var pre = ctx.createGain();
+    pre.gain.value = 2.4;                    // drive the shaper hard
+    var lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 3400;
+    var hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 180;
+
+    var offsets = [12, 19, 24];
+    for (var i = 0; i < offsets.length; i++) {
+      var o = ctx.createOscillator();
+      o.type = i === 0 ? 'sawtooth' : 'square';
+      o.frequency.setValueAtTime(midiHz(semi + offsets[i]), t);
+      o.detune.setValueAtTime((i - 1) * 6, t);
+      o.connect(pre);
+      o.start(t); o.stop(t + dur + 0.03);
+    }
+    var v = 0.085 * (vel === undefined ? 1 : vel);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    pre.connect(shaper);
+    shaper.connect(hp); hp.connect(lp); lp.connect(g); g.connect(musicBus);
+  }
+
+  /* ------------------------------------------------------------- sequencer */
+
+  function currentSection() {
+    if (stinger > 0) return 'chorus';
+    return section;
+  }
+
+  function bpm() {
+    var sec = AUDIO_CFG.sections[currentSection()] || AUDIO_CFG.sections.verse;
+    return AUDIO_CFG[sec.bpm] || 178;
+  }
+
+  function scheduleStep(s, t) {
+    var key = currentSection();
+    var sec = AUDIO_CFG.sections[key] || AUDIO_CFG.sections.verse;
+    var d = AUDIO_CFG.drums[sec.drums];
+    var bp = AUDIO_CFG.bass[sec.bass];
+    var gp = AUDIO_CFG.guitar[sec.guitar];
+    var prog = AUDIO_CFG.progressions[sec.prog];
+    var root = prog[bar % prog.length];
+    var spb = 60 / bpm();
+    var stepDur = spb / 4;
+
+    if (d.kick[s]) kick(t, d.kick[s] === 2);
+    if (d.snare[s]) snare(t, d.snare[s] === 2);
+    if (d.hat[s]) hat(t, d.hat[s] === 2);
+    if (s === 0 && bar % 4 === 0) crash(t);
+
+    var bn = bp[s];
+    if (bn >= 0) bassNote(t, root + (bn === 7 ? 7 : 0), stepDur * 0.95);
+    if (gp[s]) chord(t, root, stepDur * 1.7, sec.gain);
+  }
+
+  function tick() {
+    if (!ctx) return;
+    var spb = 60 / bpm();
+    var stepDur = spb / 4;
+    while (nextNoteTime < ctx.currentTime + AUDIO_CFG.lookahead) {
+      if (!muted) scheduleStep(step, Math.max(nextNoteTime, ctx.currentTime + 0.01));
+      nextNoteTime += stepDur;
+      step++;
+      if (step >= 16) {
+        step = 0;
+        bar++;
+        if (stinger > 0) stinger--;
+        // apply a queued section change on the bar line so it never lurches
+        if (wantSection !== section) section = wantSection;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ SFX */
+
+  var SFX = {
+    swing: function (t) {
+      var s = noiseSource();
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(900, t);
+      bp.frequency.exponentialRampToValueAtTime(2600, t + 0.1);
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.10, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      s.connect(bp); bp.connect(g); g.connect(sfxBus);
+      s.start(t); s.stop(t + 0.14);
+    },
+    throwit: function (t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(520, t);
+      o.frequency.exponentialRampToValueAtTime(210, t + 0.09);
+      g.gain.setValueAtTime(0.07, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.11);
+    },
+    impact: function (t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square';
+      o.frequency.setValueAtTime(220, t);
+      o.frequency.exponentialRampToValueAtTime(80, t + 0.07);
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.1);
+    },
+    shatter: function (t) {
+      var s = noiseSource();
+      var hp = ctx.createBiquadFilter();
+      hp.type = 'highpass'; hp.frequency.value = 2600;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      s.connect(hp); hp.connect(g); g.connect(sfxBus);
+      s.start(t); s.stop(t + 0.32);
+      // whoomph of ignition
+      var o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(140, t);
+      o.frequency.exponentialRampToValueAtTime(58, t + 0.35);
+      og.gain.setValueAtTime(0.10, t);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+      o.connect(og); og.connect(sfxBus);
+      o.start(t); o.stop(t + 0.42);
+    },
+    chain: function (t) {
+      for (var i = 0; i < 3; i++) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square';
+        o.frequency.setValueAtTime(1400 + i * 420 + Math.random() * 200, t + i * 0.02);
+        g.gain.setValueAtTime(0.035, t + i * 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.02 + 0.07);
+        o.connect(g); g.connect(sfxBus);
+        o.start(t + i * 0.02); o.stop(t + i * 0.02 + 0.08);
+      }
+    },
+    kill: function (t) {
+      var s = noiseSource();
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 0.8;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.055, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      s.connect(bp); bp.connect(g); g.connect(sfxBus);
+      s.start(t); s.stop(t + 0.16);
+    },
+    hurt: function (t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(300, t);
+      o.frequency.exponentialRampToValueAtTime(90, t + 0.22);
+      g.gain.setValueAtTime(0.13, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.27);
+    },
+    pickup: function (t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square';
+      o.frequency.setValueAtTime(880, t);
+      o.frequency.setValueAtTime(1320, t + 0.035);
+      g.gain.setValueAtTime(0.035, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.09);
+    },
+    levelup: function (t) {
+      var notes = [0, 4, 7, 12];
+      for (var i = 0; i < notes.length; i++) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square';
+        o.frequency.setValueAtTime(midiHz(36 + notes[i]), t + i * 0.055);
+        g.gain.setValueAtTime(0.09, t + i * 0.055);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.055 + 0.16);
+        o.connect(g); g.connect(sfxBus);
+        o.start(t + i * 0.055); o.stop(t + i * 0.055 + 0.18);
+      }
+    },
+    pick: function (t) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(660, t);
+      o.frequency.setValueAtTime(990, t + 0.05);
+      g.gain.setValueAtTime(0.07, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      o.connect(g); g.connect(sfxBus);
+      o.start(t); o.stop(t + 0.15);
+    },
+    burn: function (t) {
+      var s = noiseSource();
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 0.5;
+      var g = ctx.createGain();
+      g.gain.setValueAtTime(0.02, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      s.connect(bp); bp.connect(g); g.connect(sfxBus);
+      s.start(t); s.stop(t + 0.2);
+    }
+  };
+
+  /* Throttle: a hundred simultaneous kills must not stack a hundred voices. */
+  var lastSfx = Object.create(null);
+  var SFX_MIN_GAP = { kill: 0.045, swing: 0.05, impact: 0.03, burn: 0.12, pickup: 0.04, throwit: 0.05, chain: 0.07 };
+
+  /* ------------------------------------------------------------- public API */
+
+  var Audio2 = {
+    cfg: AUDIO_CFG,
+
+    unlock: function () {
+      if (started) {
+        if (ctx && ctx.state === 'suspended') ctx.resume();
+        return;
+      }
+      var AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return;
+      try {
+        ctx = new AC();
+      } catch (e) { return; }
+      started = true;
+
+      noiseBuf = makeNoiseBuffer();
+      shaper = ctx.createWaveShaper();
+      shaper.curve = makeCurve(14);
+      shaper.oversample = '2x';
+
+      master = ctx.createGain();
+      master.gain.value = muted ? 0 : AUDIO_CFG.master;
+
+      comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 22;
+      comp.ratio.value = 9;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.2;
+
+      musicBus = ctx.createGain(); musicBus.gain.value = 0.9;
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.85;
+      musicBus.connect(comp);
+      sfxBus.connect(comp);
+      comp.connect(master);
+      master.connect(ctx.destination);
+
+      step = 0; bar = 0;
+      nextNoteTime = ctx.currentTime + 0.06;
+      if (timerId) clearInterval(timerId);
+      timerId = setInterval(tick, AUDIO_CFG.tickMs);
+
+      if (ctx.state === 'suspended') ctx.resume();
+    },
+
+    /* Called from the game loop; also a second chance to resume a context that
+     * the browser suspended (iOS does this on backgrounding). */
+    update: function (dt, game) {
+      if (!ctx || !game) return;
+      var want;
+      if (game.mode === 'title') want = 'title';
+      else if (game.mode === 'ended') want = 'title';
+      else if (game.bossActive) want = 'boss';
+      else want = (game.elapsed % 60) > 38 ? 'chorus' : 'verse';
+      wantSection = want;
+    },
+
+    setSection: function (name) {
+      if (AUDIO_CFG.sections[name]) wantSection = name;
+    },
+
+    onEvent: function (name, game) {
+      if (!ctx) return;
+      if (name === 'levelup') { stinger = 2; }
+      else if (name === 'boss') { wantSection = 'boss'; }
+      else if (name === 'bossdown') { wantSection = 'chorus'; stinger = 4; }
+      else if (name === 'death') {
+        wantSection = 'title';
+        // descending death fill
+        var t = ctx.currentTime;
+        crash(t);
+        for (var i = 0; i < 4; i++) {
+          bassNote(t + i * 0.16, -i * 3, 0.15);
+          snare(t + i * 0.16, true);
+        }
+      } else if (name === 'victory') {
+        wantSection = 'chorus';
+        stinger = 8;
+        var tv = ctx.currentTime;
+        for (var j = 0; j < 4; j++) chord(tv + j * 0.18, [0, 5, 7, 12][j], 0.28, 1.2);
+      } else if (name === 'start') {
+        wantSection = 'verse';
+        step = 0;
+      }
+    },
+
+    sfx: function (name) {
+      if (!ctx || muted || ctx.state !== 'running') return;
+      var fn = SFX[name];
+      if (!fn) return;
+      var now = ctx.currentTime;
+      var gap = SFX_MIN_GAP[name] || 0.02;
+      if (lastSfx[name] !== undefined && now - lastSfx[name] < gap) return;
+      lastSfx[name] = now;
+      try { fn(now + 0.005); } catch (e) {}
+    },
+
+    toggleMute: function () {
+      muted = !muted;
+      if (master) {
+        master.gain.setTargetAtTime(muted ? 0 : AUDIO_CFG.master, ctx.currentTime, 0.02);
+      }
+      return muted;
+    },
+
+    setMuted: function (m) { if (m !== muted) Audio2.toggleMute(); },
+
+    status: function () {
+      return {
+        playing: !!(ctx && ctx.state === 'running' && !muted),
+        muted: muted,
+        section: currentSection(),
+        bpm: ctx ? bpm() : 0,
+        context: ctx ? ctx.state : 'none'
+      };
+    }
+  };
+
+  global.Audio2 = Audio2;
+  global.AUDIO_CFG = AUDIO_CFG;
+})(window);

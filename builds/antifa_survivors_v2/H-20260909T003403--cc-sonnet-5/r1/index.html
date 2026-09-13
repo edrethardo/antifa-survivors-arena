@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Antifa Survivors</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0c0d10; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  #game { display: block; touch-action: none; width: 100%; height: 100%; }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; padding: 8px 10px;
+    box-sizing: border-box; pointer-events: none; color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.8);
+    font-size: 14px; z-index: 10;
+  }
+  #hpBarOuter {
+    width: 100%; max-width: 360px; height: 14px; background: rgba(0,0,0,.5);
+    border: 2px solid #222; border-radius: 4px; overflow: hidden; margin-top: 4px;
+  }
+  #hpBarInner {
+    height: 100%; width: 100%; background: linear-gradient(90deg,#c0392b,#e74c3c);
+    transition: width .12s linear;
+  }
+  #topRow { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #killCount { font-weight: 700; font-size: 18px; color: #ff4d4d; }
+  #levelTag { font-weight: 700; color: #ffd93d; }
+  #weaponRow { font-size: 12px; opacity: .85; margin-top: 2px; }
+  #deathScreen {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; color: #fff; background: rgba(0,0,0,.65); z-index: 20;
+    font-size: 22px; text-align: center; gap: 6px;
+  }
+  #deathScreen span { font-size: 14px; opacity: .8; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div id="topRow">
+    <div>Kills: <span id="killCount">0</span></div>
+    <div id="levelTag">Lv 1</div>
+  </div>
+  <div id="hpBarOuter"><div id="hpBarInner"></div></div>
+  <div id="weaponRow" id="weaponRow"></div>
+</div>
+<div id="deathScreen"><div>YOU WERE OVERWHELMED</div><span>reload to try again</span></div>
+<script>
+(function(){
+"use strict";
+
+// ============================================================================
+// CONFIG -- default false; overridden at runtime by ?autoplay=0|1
+// ============================================================================
+const DEFAULT_AUTOPLAY = false;
+const params = new URLSearchParams(location.search);
+const AUTOPLAY = params.has('autoplay') ? params.get('autoplay') === '1' : DEFAULT_AUTOPLAY;
+
+const STEP = 1 / 60; // fixed timestep
+
+// ---------------------------------------------------------------------------
+// DATA-DRIVEN DEFINITIONS
+// Weapons and enemies are plain data objects driving generic systems, so
+// later rounds can append entries without touching the engine code.
+// ---------------------------------------------------------------------------
+const WEAPON_DEFS = {
+  bat: {
+    id: 'bat', name: 'Baseball bat', family: 'whip',
+    baseCooldown: 0.95, cooldownPerLevel: 0.055, minCooldown: 0.32,
+    baseDamage: 11, damagePerLevel: 3.2,
+    baseRange: 78, rangePerLevel: 3.5,
+    baseArcDeg: 110, arcPerLevel: 5,
+    knockback: 320,
+    maxLevel: 8,
+  },
+};
+
+const ENEMY_DEFS = {
+  skinhead: {
+    id: 'skinhead', name: 'Skinhead goon',
+    baseHp: 20, hpPerWave: 1.6,
+    baseSpeed: 118, speedVariance: 22,
+    radius: 14,
+    contactDamage: 9,
+    xp: 6,
+    color: '#3355d8',
+    darkColor: '#1f3aa8',
+  },
+};
+
+// ============================================================================
+// CANVAS SETUP
+// ============================================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let DPR = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+let viewW = 0, viewH = 0;
+
+function resize(){
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  DPR = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+  canvas.width = Math.round(viewW * DPR);
+  canvas.height = Math.round(viewH * DPR);
+  canvas.style.width = viewW + 'px';
+  canvas.style.height = viewH + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ============================================================================
+// WORLD STATE
+// ============================================================================
+const player = {
+  x: 0, y: 0,
+  radius: 16,
+  speed: 190,
+  hp: 100, maxHp: 100,
+  facing: 0,
+  invuln: 0,
+  xp: 0, xpToNext: 22,
+  level: 1,
+  weapons: [ { id: 'bat', level: 1, cooldown: 0 } ],
+};
+
+let enemies = [];
+let effects = []; // transient visuals (swing arcs, hit flashes)
+let kills = 0;
+let elapsed = 0;
+let alive = true;
+let waveTimer = 0;
+let waveNumber = 0;
+
+const camera = { x: 0, y: 0 };
+
+// ============================================================================
+// INPUT -- keyboard (desktop) and pointer-drag joystick (touch/mouse)
+// ============================================================================
+const keysDown = new Set();
+window.addEventListener('keydown', (e) => {
+  keysDown.add(e.key.toLowerCase());
+});
+window.addEventListener('keyup', (e) => {
+  keysDown.delete(e.key.toLowerCase());
+});
+
+function keyVector(){
+  let x = 0, y = 0;
+  if (keysDown.has('w') || keysDown.has('arrowup')) y -= 1;
+  if (keysDown.has('s') || keysDown.has('arrowdown')) y += 1;
+  if (keysDown.has('a') || keysDown.has('arrowleft')) x -= 1;
+  if (keysDown.has('d') || keysDown.has('arrowright')) x += 1;
+  const len = Math.hypot(x, y);
+  if (len > 0) { x /= len; y /= len; }
+  return { x, y };
+}
+
+// virtual joystick: drag anywhere on screen
+const touchState = { active: false, originX: 0, originY: 0, curX: 0, curY: 0, pointerId: null };
+const JOYSTICK_MAX = 55;
+
+function pointerDown(e){
+  if (AUTOPLAY) return;
+  touchState.active = true;
+  touchState.pointerId = e.pointerId;
+  touchState.originX = e.clientX;
+  touchState.originY = e.clientY;
+  touchState.curX = e.clientX;
+  touchState.curY = e.clientY;
+}
+function pointerMove(e){
+  if (!touchState.active || e.pointerId !== touchState.pointerId) return;
+  touchState.curX = e.clientX;
+  touchState.curY = e.clientY;
+}
+function pointerUp(e){
+  if (e.pointerId !== touchState.pointerId) return;
+  touchState.active = false;
+  touchState.pointerId = null;
+}
+canvas.addEventListener('pointerdown', pointerDown);
+window.addEventListener('pointermove', pointerMove);
+window.addEventListener('pointerup', pointerUp);
+window.addEventListener('pointercancel', pointerUp);
+canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+function touchVector(){
+  if (!touchState.active) return { x: 0, y: 0 };
+  let dx = touchState.curX - touchState.originX;
+  let dy = touchState.curY - touchState.originY;
+  const len = Math.hypot(dx, dy);
+  if (len < 4) return { x: 0, y: 0 };
+  const clamped = Math.min(len, JOYSTICK_MAX);
+  const nx = dx / len, ny = dy / len;
+  const magnitude = clamped / JOYSTICK_MAX;
+  return { x: nx * magnitude, y: ny * magnitude };
+}
+
+// ============================================================================
+// AUTOPLAY POLICY -- scripted, not learned: kite away from nearest cluster
+// ============================================================================
+function autoplayVector(){
+  const DANGER = player.radius + ENEMY_DEFS.skinhead.radius + 18;
+  let closeCount = 0;
+  let cx = 0, cy = 0;
+  for (const e of enemies) {
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d < DANGER) {
+      closeCount++;
+      cx += dx / d;
+      cy += dy / d;
+    }
+  }
+  // surrounded: prioritise survival and flee the danger centroid
+  if (closeCount >= 3) {
+    const len = Math.hypot(cx, cy) || 1;
+    return { x: cx / len, y: cy / len };
+  }
+
+  const nearest = nearestEnemy();
+  if (!nearest) {
+    // idle wander, gentle drift so the loop still visibly moves
+    const t = elapsed * 0.5;
+    return { x: Math.cos(t) * 0.4, y: Math.sin(t * 0.7) * 0.4 };
+  }
+
+  const dx = nearest.x - player.x, dy = nearest.y - player.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const def = WEAPON_DEFS.bat;
+  const target = def.baseRange * 0.65; // stay inside melee range, outside contact range
+  const diff = d - target;
+  const nx = dx / d, ny = dy / d;
+
+  if (Math.abs(diff) < 14) {
+    // hold the sweet spot: strafe perpendicular so the bat keeps landing hits
+    return { x: -ny, y: nx };
+  } else if (diff > 0) {
+    return { x: nx, y: ny }; // close the gap
+  } else {
+    return { x: -nx, y: -ny }; // back off slightly
+  }
+}
+
+// ============================================================================
+// WEAPON SYSTEM -- generic dispatch by family, driven by WEAPON_DEFS
+// ============================================================================
+const WEAPON_FAMILIES = {
+  whip(wInst, def){
+    const level = wInst.level;
+    const damage = def.baseDamage + def.damagePerLevel * (level - 1);
+    const range = def.baseRange + def.rangePerLevel * (level - 1);
+    const arcRad = (def.baseArcDeg + def.arcPerLevel * (level - 1)) * Math.PI / 180;
+    const facing = player.facing;
+
+    for (const e of enemies) {
+      const dx = e.x - player.x, dy = e.y - player.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > range + e.radius) continue;
+      let angleDiff = Math.atan2(dy, dx) - facing;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      if (Math.abs(angleDiff) > arcRad / 2) continue;
+      damageEnemy(e, damage);
+      const kb = def.knockback;
+      const nx = dx / (dist || 1), ny = dy / (dist || 1);
+      e.kx += nx * kb;
+      e.ky += ny * kb;
+    }
+
+    effects.push({
+      type: 'swing', x: player.x, y: player.y, angle: facing,
+      arc: arcRad, range, ttl: 0.16, maxTtl: 0.16,
+    });
+  },
+};
+
+function fireWeapons(dt){
+  for (const wInst of player.weapons) {
+    const def = WEAPON_DEFS[wInst.id];
+    wInst.cooldown -= dt;
+    if (wInst.cooldown <= 0) {
+      const cd = Math.max(def.minCooldown, def.baseCooldown - def.cooldownPerLevel * (wInst.level - 1));
+      wInst.cooldown = cd;
+      const family = WEAPON_FAMILIES[def.family];
+      if (family) family(wInst, def);
+    }
+  }
+}
+
+// ============================================================================
+// ENEMY SPAWNING -- waves of rising density
+// ============================================================================
+const MAX_ENEMIES = 90;
+
+function spawnWave(){
+  waveNumber++;
+  const size = Math.min(10, 2 + Math.floor(waveNumber * 0.6));
+  const spawnRadius = Math.max(viewW, viewH) / 2 + 140;
+  const room = MAX_ENEMIES - enemies.length;
+  const actualSize = Math.max(0, Math.min(size, room));
+  for (let i = 0; i < actualSize; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const def = ENEMY_DEFS.skinhead;
+    const hp = def.baseHp + def.hpPerWave * waveNumber;
+    enemies.push({
+      defId: 'skinhead',
+      x: player.x + Math.cos(angle) * spawnRadius,
+      y: player.y + Math.sin(angle) * spawnRadius,
+      hp, maxHp: hp,
+      radius: def.radius,
+      speed: def.baseSpeed + (Math.random() * 2 - 1) * def.speedVariance,
+      kx: 0, ky: 0,
+      hitFlash: 0,
+      contactCd: 0,
+    });
+  }
+}
+
+function updateSpawning(dt){
+  waveTimer -= dt;
+  if (waveTimer <= 0) {
+    spawnWave();
+    const interval = Math.max(0.55, 2.4 - elapsed * 0.012);
+    waveTimer = interval;
+  }
+}
+
+// ============================================================================
+// COMBAT HELPERS
+// ============================================================================
+function damageEnemy(e, amount){
+  e.hp -= amount;
+  e.hitFlash = 0.12;
+  if (e.hp <= 0 && !e.dead) {
+    e.dead = true;
+    kills++;
+    grantXp(ENEMY_DEFS[e.defId].xp);
+  }
+}
+
+function grantXp(amount){
+  player.xp += amount;
+  while (player.xp >= player.xpToNext) {
+    player.xp -= player.xpToNext;
+    player.level++;
+    player.xpToNext = Math.round(player.xpToNext * 1.28 + 4);
+    // no upgrade menu yet (single weapon) -- auto-apply a small growth
+    player.maxHp += 10;
+    player.hp = Math.min(player.maxHp, player.hp + 10);
+    for (const w of player.weapons) {
+      const def = WEAPON_DEFS[w.id];
+      if (w.level < def.maxLevel) w.level++;
+    }
+  }
+}
+
+// ============================================================================
+// UPDATE
+// ============================================================================
+function nearestEnemy(){
+  let best = null, bestD = Infinity;
+  for (const e of enemies) {
+    const d = (e.x - player.x) ** 2 + (e.y - player.y) ** 2;
+    if (d < bestD) { bestD = d; best = e; }
+  }
+  return best;
+}
+
+function update(dt){
+  if (!alive) { elapsed += dt; return; }
+  elapsed += dt;
+
+  // ---- input ----
+  let move;
+  if (AUTOPLAY) {
+    move = autoplayVector();
+  } else if (touchState.active) {
+    move = touchVector();
+  } else {
+    move = keyVector();
+  }
+
+  player.x += move.x * player.speed * dt;
+  player.y += move.y * player.speed * dt;
+
+  // facing: aim at nearest enemy so the melee weapon stays useful while
+  // kiting; fall back to movement direction when nothing is around
+  const nearest = nearestEnemy();
+  if (nearest) {
+    player.facing = Math.atan2(nearest.y - player.y, nearest.x - player.x);
+  } else if (Math.hypot(move.x, move.y) > 0.01) {
+    player.facing = Math.atan2(move.y, move.x);
+  }
+
+  if (player.invuln > 0) player.invuln -= dt;
+
+  fireWeapons(dt);
+  updateSpawning(dt);
+
+  // ---- enemies ----
+  for (const e of enemies) {
+    if (e.dead) continue;
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const nx = dx / dist, ny = dy / dist;
+
+    // knockback decay
+    e.kx *= Math.pow(0.001, dt);
+    e.ky *= Math.pow(0.001, dt);
+
+    e.x += (nx * e.speed + e.kx) * dt;
+    e.y += (ny * e.speed + e.ky) * dt;
+
+    if (e.hitFlash > 0) e.hitFlash -= dt;
+    if (e.contactCd > 0) e.contactCd -= dt;
+
+    const hitDist = e.radius + player.radius;
+    if (dist < hitDist && e.contactCd <= 0 && player.invuln <= 0) {
+      const def = ENEMY_DEFS[e.defId];
+      player.hp -= def.contactDamage;
+      player.invuln = 0.5;
+      e.contactCd = 0.5;
+      if (player.hp <= 0) {
+        player.hp = 0;
+        alive = false;
+      }
+    }
+  }
+  enemies = enemies.filter(e => !e.dead);
+
+  // ---- effects ----
+  for (const fx of effects) fx.ttl -= dt;
+  effects = effects.filter(fx => fx.ttl > 0);
+
+  camera.x = player.x;
+  camera.y = player.y;
+}
+
+// ============================================================================
+// RENDER
+// ============================================================================
+function worldToScreen(x, y){
+  return { x: x - camera.x + viewW / 2, y: y - camera.y + viewH / 2 };
+}
+
+function drawGrid(){
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  const spacing = 64;
+  const offX = ((camera.x % spacing) + spacing) % spacing;
+  const offY = ((camera.y % spacing) + spacing) % spacing;
+  ctx.beginPath();
+  for (let x = -offX; x < viewW; x += spacing) {
+    ctx.moveTo(x, 0); ctx.lineTo(x, viewH);
+  }
+  for (let y = -offY; y < viewH; y += spacing) {
+    ctx.moveTo(0, y); ctx.lineTo(viewW, y);
+  }
+  ctx.stroke();
+}
+
+function drawPlayer(){
+  const p = worldToScreen(player.x, player.y);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  // flicker while invulnerable
+  if (player.invuln > 0 && Math.floor(elapsed * 20) % 2 === 0) {
+    ctx.globalAlpha = 0.5;
+  }
+
+  // shadow
+  ctx.beginPath();
+  ctx.ellipse(0, player.radius * 0.8, player.radius * 0.9, player.radius * 0.35, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fill();
+
+  // facing indicator (subtle)
+  ctx.save();
+  ctx.rotate(player.facing);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, player.radius * 2.2, -0.5, 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // hoodie body
+  ctx.beginPath();
+  ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#23262e';
+  ctx.fill();
+
+  // scarf
+  ctx.beginPath();
+  ctx.arc(0, 2, player.radius * 0.62, 0, Math.PI * 2);
+  ctx.fillStyle = '#8a1414';
+  ctx.fill();
+
+  // mask (black bloc)
+  ctx.beginPath();
+  ctx.ellipse(0, -1, player.radius * 0.5, player.radius * 0.4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#0a0a0c';
+  ctx.fill();
+
+  // eyes
+  ctx.fillStyle = '#d8d8d8';
+  ctx.fillRect(-player.radius * 0.28, -3, 4, 3);
+  ctx.fillRect(player.radius * 0.08, -3, 4, 3);
+
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+function drawEnemy(e){
+  const def = ENEMY_DEFS[e.defId];
+  const p = worldToScreen(e.x, e.y);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  ctx.beginPath();
+  ctx.ellipse(0, e.radius * 0.8, e.radius * 0.9, e.radius * 0.35, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, e.radius, 0, Math.PI * 2);
+  ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : def.color;
+  ctx.fill();
+
+  // bomber jacket collar
+  ctx.beginPath();
+  ctx.arc(0, e.radius * 0.15, e.radius * 0.55, 0, Math.PI * 2);
+  ctx.fillStyle = def.darkColor;
+  ctx.fill();
+
+  // boots hint
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-e.radius * 0.5, e.radius * 0.6, e.radius * 0.4, e.radius * 0.35);
+  ctx.fillRect(e.radius * 0.1, e.radius * 0.6, e.radius * 0.4, e.radius * 0.35);
+
+  // enemy hp sliver
+  if (e.hp < e.maxHp) {
+    const w = e.radius * 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(-w / 2, -e.radius - 10, w, 4);
+    ctx.fillStyle = '#e74c3c';
+    ctx.fillRect(-w / 2, -e.radius - 10, w * Math.max(0, e.hp / e.maxHp), 4);
+  }
+
+  ctx.restore();
+}
+
+function drawEffects(){
+  for (const fx of effects) {
+    if (fx.type !== 'swing') continue;
+    const p = worldToScreen(fx.x, fx.y);
+    const alpha = Math.max(0, fx.ttl / fx.maxTtl);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(fx.angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, fx.range, -fx.arc / 2, fx.arc / 2);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(210, 210, 220, ${0.35 * alpha})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,255,255,${0.5 * alpha})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawJoystick(){
+  if (!touchState.active) return;
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(touchState.originX, touchState.originY, JOYSTICK_MAX, 0, Math.PI * 2);
+  ctx.stroke();
+  const v = touchVector();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(touchState.originX + v.x * JOYSTICK_MAX, touchState.originY + v.y * JOYSTICK_MAX, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function render(){
+  ctx.clearRect(0, 0, viewW, viewH);
+  ctx.fillStyle = '#14161b';
+  ctx.fillRect(0, 0, viewW, viewH);
+
+  drawGrid();
+  drawEffects();
+  for (const e of enemies) drawEnemy(e);
+  drawPlayer();
+  drawJoystick();
+}
+
+// ============================================================================
+// HUD (DOM)
+// ============================================================================
+const killCountEl = document.getElementById('killCount');
+const levelTagEl = document.getElementById('levelTag');
+const hpBarInner = document.getElementById('hpBarInner');
+const weaponRowEl = document.getElementById('weaponRow');
+const deathScreenEl = document.getElementById('deathScreen');
+let lastHudWeaponsSig = '';
+
+function updateHud(){
+  killCountEl.textContent = String(kills);
+  levelTagEl.textContent = 'Lv ' + player.level;
+  const pct = Math.max(0, Math.min(1, player.hp / player.maxHp));
+  hpBarInner.style.width = (pct * 100).toFixed(1) + '%';
+  const sig = player.weapons.map(w => WEAPON_DEFS[w.id].name + w.level).join(',');
+  if (sig !== lastHudWeaponsSig) {
+    lastHudWeaponsSig = sig;
+    weaponRowEl.textContent = player.weapons.map(w => `${WEAPON_DEFS[w.id].name} Lv${w.level}`).join('   ');
+  }
+  deathScreenEl.style.display = alive ? 'none' : 'flex';
+}
+
+// ============================================================================
+// STATE CONTRACT
+// ============================================================================
+function publishState(){
+  window.__state = {
+    alive,
+    kills,
+    level: player.level,
+    elapsed,
+    weapons: player.weapons.map(w => WEAPON_DEFS[w.id].name),
+    enemies: enemies.length,
+    player: { x: player.x, y: player.y },
+    autoplay: AUTOPLAY,
+  };
+}
+
+// ============================================================================
+// MAIN LOOP -- fixed timestep at 60Hz, decoupled render
+// ============================================================================
+let lastTime = 0;
+let accumulator = 0;
+
+function frame(t){
+  requestAnimationFrame(frame);
+  if (!lastTime) lastTime = t;
+  let delta = (t - lastTime) / 1000;
+  lastTime = t;
+  if (delta > 0.25) delta = 0.25; // clamp huge gaps (tab switch, etc.)
+  accumulator += delta;
+
+  let steps = 0;
+  while (accumulator >= STEP && steps < 8) {
+    update(STEP);
+    accumulator -= STEP;
+    steps++;
+  }
+
+  render();
+  updateHud();
+  publishState();
+}
+
+// prime an initial wave quickly so the game feels alive right away
+waveTimer = 0.6;
+publishState();
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>

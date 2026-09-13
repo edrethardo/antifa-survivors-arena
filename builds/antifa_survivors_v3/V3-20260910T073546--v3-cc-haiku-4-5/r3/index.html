@@ -1,0 +1,2393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Antifa Survivors</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <script>
+    // ============================================================================
+    // GAME CONFIGURATION & STATE
+    // ============================================================================
+
+    const CANVAS_WIDTH = window.innerWidth;
+    const CANVAS_HEIGHT = window.innerHeight;
+    const FIXED_DT = 1 / 60; // Fixed timestep for 60 FPS
+
+    // Parse URL parameters
+    const urlParams = new URLSearchParams(window.location.search);
+    const AUTO_PLAY = urlParams.get('autoplay') === '1';
+
+    // Weapon definitions
+    const WEAPONS = {
+      'Baseball bat': {
+        type: 'swing',
+        cooldown: [0.5, 0.48, 0.46, 0.44, 0.42, 0.40, 0.38, 0.36],
+        range: [50, 52, 54, 56, 58, 60, 62, 64],
+        damage: [15, 18, 21, 24, 28, 32, 36, 40],
+        knockback: [150, 160, 170, 180, 190, 200, 210, 220]
+      },
+      'Brick': {
+        type: 'projectile',
+        cooldown: [0.8, 0.78, 0.76, 0.74, 0.72, 0.70, 0.68, 0.66],
+        range: [500, 520, 540, 560, 580, 600, 620, 640],
+        damage: [12, 15, 18, 21, 25, 29, 33, 37],
+        speed: [250, 260, 270, 280, 290, 300, 310, 320]
+      },
+      'Molotov cocktail': {
+        type: 'projectile',
+        cooldown: [1.2, 1.18, 1.16, 1.14, 1.12, 1.10, 1.08, 1.06],
+        range: [400, 420, 440, 460, 480, 500, 520, 540],
+        damage: [20, 24, 28, 32, 37, 42, 47, 52],
+        poolDamage: [5, 6, 7, 8, 9, 10, 11, 12],
+        poolDuration: [3, 3.2, 3.4, 3.6, 3.8, 4.0, 4.2, 4.4],
+        speed: [200, 210, 220, 230, 240, 250, 260, 270]
+      },
+      'Chain': {
+        type: 'boomerang',
+        cooldown: [1.0, 0.98, 0.96, 0.94, 0.92, 0.90, 0.88, 0.86],
+        range: [150, 160, 170, 180, 190, 200, 210, 220],
+        damage: [18, 22, 26, 30, 35, 40, 45, 50],
+        speed: [300, 310, 320, 330, 340, 350, 360, 370]
+      },
+      'Banner': {
+        type: 'orbit',
+        cooldown: [0.5, 0.48, 0.46, 0.44, 0.42, 0.40, 0.38, 0.36],
+        orbitRadius: [80, 85, 90, 95, 100, 105, 110, 115],
+        damage: [12, 15, 18, 21, 25, 29, 33, 37],
+        knockback: [120, 130, 140, 150, 160, 170, 180, 190]
+      },
+      'Megaphone': {
+        type: 'aura',
+        cooldown: [0, 0, 0, 0, 0, 0, 0, 0],
+        auraRadius: [80, 90, 100, 110, 120, 130, 140, 150],
+        damage: [8, 10, 12, 14, 17, 20, 23, 26],
+        knockback: [80, 90, 100, 110, 120, 130, 140, 150]
+      },
+      'Paint bomb': {
+        type: 'zone',
+        cooldown: [2.0, 1.95, 1.90, 1.85, 1.80, 1.75, 1.70, 1.65],
+        zoneCount: [2, 2, 3, 3, 3, 4, 4, 4],
+        zoneRadius: [40, 45, 50, 55, 60, 65, 70, 75],
+        damage: [0, 0, 0, 0, 0, 0, 0, 0],
+        slowDuration: [2, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2, 3.4],
+        slowAmount: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+      },
+      'Smoke grenade': {
+        type: 'defensive',
+        cooldown: [3.0, 2.95, 2.90, 2.85, 2.80, 2.75, 2.70, 2.65],
+        radius: [100, 110, 120, 130, 140, 150, 160, 170],
+        duration: [4, 4.2, 4.4, 4.6, 4.8, 5.0, 5.2, 5.4]
+      }
+    };
+
+    // Enemy definitions
+    const ENEMY_TYPES = {
+      'Skinhead goon': {
+        speed: [140, 145, 150, 155, 160, 165, 170, 175],
+        hp: 20,
+        damage: 5,
+        radius: 11,
+        spawnWeight: 10
+      },
+      'Torchbearer': {
+        speed: [80, 85, 90, 95, 100, 105, 110, 115],
+        hp: 40,
+        damage: 8,
+        radius: 13,
+        spawnWeight: 3
+      },
+      'Troll': {
+        speed: [180, 190, 200, 210, 220, 230, 240, 250],
+        hp: 8,
+        damage: 2,
+        radius: 6,
+        spawnWeight: 8
+      },
+      'Suit': {
+        speed: [60, 65, 70, 75, 80, 85, 90, 95],
+        hp: 60,
+        damage: 0,
+        radius: 14,
+        spawnWeight: 4,
+        buffsNearby: true,
+        buffRadius: 150,
+        buffAmount: 1.3
+      },
+      'Propagandist': {
+        speed: [100, 105, 110, 115, 120, 125, 130, 135],
+        hp: 25,
+        damage: 0,
+        radius: 10,
+        spawnWeight: 5,
+        ranged: true,
+        shootCooldown: 1.5,
+        projectileDamage: [6, 7, 8, 9, 10, 11, 12, 13],
+        debuffDuration: 2
+      },
+      'Kettle': {
+        speed: [0, 0, 0, 0, 0, 0, 0, 0],
+        hp: 80,
+        damage: 0,
+        radius: 20,
+        spawnWeight: 2,
+        blockade: true
+      }
+    };
+
+    // Game state contract - exposed to window.__state
+    const gameState = {
+      mode: 'title', // 'title', 'running', 'level-up', 'ended'
+      alive: true,
+      kills: 0,
+      level: 1,
+      elapsed: 0,
+      weapons: ['Baseball bat'],
+      enemies: 0,
+      player: { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 },
+      autoplay: AUTO_PLAY,
+      audio: { playing: false, muted: true },
+      ended: false,
+      xp: 0,
+      xpNeeded: 100
+    };
+
+    // Expose state contract
+    window.__state = { ...gameState };
+
+    // Canvas setup
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+
+    // ============================================================================
+    // INPUT HANDLER
+    // ============================================================================
+
+    const inputManager = {
+      keys: {},
+      touchActive: false,
+      touchStartX: 0,
+      touchStartY: 0,
+      touchCurrentX: 0,
+      touchCurrentY: 0,
+
+      init() {
+        window.addEventListener('keydown', (e) => {
+          this.keys[e.key.toLowerCase()] = true;
+
+          // Start game on Space or Enter
+          if ((e.key === ' ' || e.key === 'Enter') && gameState.mode === 'title') {
+            this.startGame();
+          }
+          // Mute audio on M
+          if (e.key.toLowerCase() === 'm') {
+            audioManager.toggle();
+          }
+          // Level-up choice with number keys
+          if (gameState.mode === 'level-up') {
+            const num = parseInt(e.key);
+            if (num >= 1 && num <= 3 && num <= levelUpChoices.length) {
+              selectLevelUpChoice(num - 1);
+            }
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          this.keys[e.key.toLowerCase()] = false;
+        });
+
+        // Touch support
+        canvas.addEventListener('touchstart', (e) => {
+          const touch = e.touches[0];
+          this.touchActive = true;
+          this.touchStartX = touch.clientX;
+          this.touchStartY = touch.clientY;
+          this.touchCurrentX = touch.clientX;
+          this.touchCurrentY = touch.clientY;
+
+          // Check audio button click
+          if (gameState.mode === 'running' || gameState.mode === 'level-up') {
+            const audioBtnX = CANVAS_WIDTH - 60;
+            const audioBtnY = CANVAS_HEIGHT - 50;
+            if (touch.clientX >= audioBtnX && touch.clientX < audioBtnX + 50 &&
+                touch.clientY >= audioBtnY && touch.clientY < audioBtnY + 30) {
+              audioManager.toggle();
+            }
+          }
+
+          // Start game on touch if on title screen
+          if (gameState.mode === 'title') {
+            this.startGame();
+          }
+
+          // Level-up choice by clicking boxes
+          if (gameState.mode === 'level-up') {
+            const boxWidth = 300;
+            const boxHeight = 80;
+            const spacing = 20;
+            const totalHeight = levelUpChoices.length * (boxHeight + spacing) - spacing;
+            const startY = (CANVAS_HEIGHT - totalHeight) / 2;
+
+            for (let i = 0; i < levelUpChoices.length; i++) {
+              const boxX = (CANVAS_WIDTH - boxWidth) / 2;
+              const boxY = startY + i * (boxHeight + spacing);
+              if (touch.clientX >= boxX && touch.clientX < boxX + boxWidth &&
+                  touch.clientY >= boxY && touch.clientY < boxY + boxHeight) {
+                selectLevelUpChoice(i);
+                break;
+              }
+            }
+          }
+
+          e.preventDefault();
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+          if (this.touchActive) {
+            const touch = e.touches[0];
+            this.touchCurrentX = touch.clientX;
+            this.touchCurrentY = touch.clientY;
+          }
+          e.preventDefault();
+        });
+
+        canvas.addEventListener('touchend', () => {
+          this.touchActive = false;
+        });
+
+        // Mouse click support for level-up and audio button
+        canvas.addEventListener('click', (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const y = e.clientY - rect.top;
+
+          // Audio button
+          if (gameState.mode === 'running' || gameState.mode === 'level-up') {
+            const audioBtnX = CANVAS_WIDTH - 60;
+            const audioBtnY = CANVAS_HEIGHT - 50;
+            if (x >= audioBtnX && x < audioBtnX + 50 && y >= audioBtnY && y < audioBtnY + 30) {
+              audioManager.toggle();
+            }
+          }
+
+          // Level-up choices
+          if (gameState.mode === 'level-up') {
+            const boxWidth = 300;
+            const boxHeight = 80;
+            const spacing = 20;
+            const totalHeight = levelUpChoices.length * (boxHeight + spacing) - spacing;
+            const startY = (CANVAS_HEIGHT - totalHeight) / 2;
+
+            for (let i = 0; i < levelUpChoices.length; i++) {
+              const boxX = (CANVAS_WIDTH - boxWidth) / 2;
+              const boxY = startY + i * (boxHeight + spacing);
+              if (x >= boxX && x < boxX + boxWidth && y >= boxY && y < boxY + boxHeight) {
+                selectLevelUpChoice(i);
+                break;
+              }
+            }
+          }
+        });
+      },
+
+      startGame() {
+        if (gameState.mode === 'title') {
+          gameState.mode = 'running';
+          gameState.alive = true;
+          gameState.kills = 0;
+          gameState.level = 1;
+          gameState.elapsed = 0;
+          gameState.weapons = ['Baseball bat'];
+          gameState.xp = 0;
+          gameState.xpNeeded = 100;
+
+          // Clear entities
+          enemies = [];
+          batSwings = [];
+          projectiles = [];
+          molotovPools = [];
+          chainThrows = [];
+          xpDrops = [];
+          banners = [];
+          paintZones = [];
+          smokeZones = [];
+          enemyProjectiles = [];
+
+          // Reset player
+          player.x = CANVAS_WIDTH / 2;
+          player.y = CANVAS_HEIGHT / 2;
+          player.hp = player.maxHp;
+
+          // Reset game systems
+          spawnTimer = 0;
+          weaponInstances['Baseball bat'].lastFire = 0;
+          for (const w of Object.keys(weaponInstances)) {
+            weaponInstances[w].lastFire = 0;
+            if (w !== 'Baseball bat') {
+              weaponInstances[w].level = 0;
+            }
+          }
+
+          audioManager.start();
+        }
+      },
+
+      getMovementVector() {
+        let vx = 0, vy = 0;
+
+        // Keyboard input (WASD + Arrow keys)
+        if (this.keys['w'] || this.keys['arrowup']) vy -= 1;
+        if (this.keys['s'] || this.keys['arrowdown']) vy += 1;
+        if (this.keys['a'] || this.keys['arrowleft']) vx -= 1;
+        if (this.keys['d'] || this.keys['arrowright']) vx += 1;
+
+        // Touch joystick (drag from any point on screen)
+        if (this.touchActive) {
+          const dx = this.touchCurrentX - this.touchStartX;
+          const dy = this.touchCurrentY - this.touchStartY;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const deadzone = 30;
+
+          if (dist > deadzone) {
+            vx += dx / dist;
+            vy += dy / dist;
+          }
+        }
+
+        // Normalize diagonal movement
+        const magnitude = Math.sqrt(vx * vx + vy * vy);
+        if (magnitude > 0) {
+          vx /= magnitude;
+          vy /= magnitude;
+        }
+
+        return { x: vx, y: vy };
+      }
+    };
+
+    // ============================================================================
+    // PLAYER ENTITY
+    // ============================================================================
+
+    const player = {
+      x: CANVAS_WIDTH / 2,
+      y: CANVAS_HEIGHT / 2,
+      vx: 0,
+      vy: 0,
+      speed: 200,
+      radius: 12,
+      maxHp: 100,
+      hp: 100,
+      facingAngle: 0,
+      debuffEndTime: 0,
+
+      update(dt) {
+        const movement = inputManager.getMovementVector();
+
+        // Update velocity
+        this.vx = movement.x * this.speed;
+        this.vy = movement.y * this.speed;
+
+        // Update facing angle based on last movement direction
+        if (movement.x !== 0 || movement.y !== 0) {
+          this.facingAngle = Math.atan2(movement.y, movement.x);
+        }
+
+        // Update position
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        // Clamp to canvas bounds with margin for radius
+        this.x = Math.max(this.radius, Math.min(CANVAS_WIDTH - this.radius, this.x));
+        this.y = Math.max(this.radius, Math.min(CANVAS_HEIGHT - this.radius, this.y));
+
+        // Update debuff
+        this.debuffEndTime -= dt;
+      },
+
+      draw(ctx) {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.facingAngle);
+
+        // Body (black hoodie)
+        ctx.fillStyle = '#1a1a1a';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 10, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Hood (darker area)
+        ctx.fillStyle = '#0d0d0d';
+        ctx.beginPath();
+        ctx.arc(0, -8, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Eye symbols (red circles for menace)
+        ctx.fillStyle = '#ff2222';
+        ctx.beginPath();
+        ctx.arc(-3, -8, 2.5, 0, Math.PI * 2);
+        ctx.arc(3, -8, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Face covering / scarf (red)
+        ctx.fillStyle = '#cc0000';
+        ctx.beginPath();
+        ctx.rect(-8, -2, 16, 6);
+        ctx.fill();
+
+        // Debuff indicator
+        if (this.debuffEndTime > 0) {
+          ctx.globalAlpha = 0.7;
+          ctx.strokeStyle = '#ffaa00';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 15, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        ctx.restore();
+      },
+
+      takeDamage(amount) {
+        this.hp = Math.max(0, this.hp - amount);
+        if (this.hp <= 0) {
+          gameState.alive = false;
+          gameState.mode = 'ended';
+          gameState.ended = 'death';
+        }
+      },
+
+      applyDebuff(duration) {
+        this.debuffEndTime = duration;
+      }
+    };
+
+    // ============================================================================
+    // WEAPON SYSTEM & INSTANCES
+    // ============================================================================
+
+    // Track weapon instances and their levels
+    const weaponInstances = {
+      'Baseball bat': { level: 1, lastFire: 0 },
+      'Brick': { level: 0, lastFire: 0 },
+      'Molotov cocktail': { level: 0, lastFire: 0 },
+      'Chain': { level: 0, lastFire: 0 },
+      'Banner': { level: 0, lastFire: 0 },
+      'Megaphone': { level: 0, lastFire: 0 },
+      'Paint bomb': { level: 0, lastFire: 0 },
+      'Smoke grenade': { level: 0, lastFire: 0 }
+    };
+
+    let batSwings = [];
+    let projectiles = [];
+    let molotovPools = [];
+    let chainThrows = [];
+    let xpDrops = [];
+    let banners = [];
+    let paintZones = [];
+    let smokeZones = [];
+    let enemyProjectiles = [];
+
+    // ============================================================================
+    // XP & DROPS
+    // ============================================================================
+
+    class XpDrop {
+      constructor(x, y, amount = 10) {
+        this.x = x;
+        this.y = y;
+        this.vx = (Math.random() - 0.5) * 150;
+        this.vy = (Math.random() - 0.5) * 150 - 50; // bias upward
+        this.age = 0;
+        this.lifetime = 10;
+        this.amount = amount;
+        this.radius = 5;
+      }
+
+      update(dt) {
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.vy += 150 * dt; // gravity
+        this.age += dt;
+      }
+
+      draw(ctx) {
+        const progress = 1 - (this.age / this.lifetime);
+        ctx.globalAlpha = progress;
+
+        ctx.fillStyle = '#ffff00';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+      }
+
+      isAlive() {
+        return this.age < this.lifetime;
+      }
+    }
+
+    // ============================================================================
+    // SWING (Baseball Bat)
+    // ============================================================================
+
+    class BatSwing {
+      constructor(x, y, angle, level) {
+        const weaponDef = WEAPONS['Baseball bat'];
+        this.x = x;
+        this.y = y;
+        this.angle = angle;
+        this.age = 0;
+        this.duration = 0.15;
+        this.range = weaponDef.range[level - 1];
+        this.damage = weaponDef.damage[level - 1];
+        this.knockback = weaponDef.knockback[level - 1];
+        this.hitEnemies = new Set();
+      }
+
+      isActive() {
+        return this.age < this.duration;
+      }
+
+      checkHit(enemy) {
+        if (this.hitEnemies.has(enemy)) return false;
+
+        const dx = enemy.x - this.x;
+        const dy = enemy.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > this.range + enemy.radius) return false;
+
+        const angleToEnemy = Math.atan2(dy, dx);
+        let angleDiff = Math.abs(angleToEnemy - this.angle);
+
+        if (angleDiff > Math.PI) {
+          angleDiff = Math.PI * 2 - angleDiff;
+        }
+
+        if (angleDiff > Math.PI / 2) return false;
+
+        this.hitEnemies.add(enemy);
+        return true;
+      }
+
+      update(dt) {
+        this.age += dt;
+      }
+
+      draw(ctx) {
+        if (!this.isActive()) return;
+
+        const progress = this.age / this.duration;
+        const sweepAngle = this.angle - Math.PI / 4 + progress * Math.PI / 2;
+
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(sweepAngle);
+
+        ctx.strokeStyle = '#6B4423';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(20, 0);
+        ctx.stroke();
+
+        ctx.fillStyle = '#8B5A3C';
+        ctx.beginPath();
+        ctx.ellipse(45, 0, 10, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+
+    // ============================================================================
+    // PROJECTILES (Brick, Molotov)
+    // ============================================================================
+
+    class Projectile {
+      constructor(x, y, targetX, targetY, weaponName, level) {
+        const weaponDef = WEAPONS[weaponName];
+        this.x = x;
+        this.y = y;
+        this.weaponName = weaponName;
+        this.level = level;
+        this.age = 0;
+        this.lifetime = 5;
+        this.damage = weaponDef.damage[level - 1];
+        this.radius = 5;
+        this.vx = 0;
+        this.vy = 0;
+
+        if (weaponName === 'Brick') {
+          const speed = weaponDef.speed[level - 1];
+          if (targetX && targetY) {
+            const dx = targetX - x;
+            const dy = targetY - y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            this.vx = (dx / dist) * speed;
+            this.vy = (dy / dist) * speed;
+          }
+        } else if (weaponName === 'Molotov cocktail') {
+          const speed = weaponDef.speed[level - 1];
+          const angle = Math.atan2(targetY - y, targetX - x);
+          this.vx = Math.cos(angle) * speed;
+          this.vy = Math.sin(angle) * speed;
+          this.poolDamage = weaponDef.poolDamage[level - 1];
+          this.poolDuration = weaponDef.poolDuration[level - 1];
+        }
+      }
+
+      update(dt) {
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.vy += 200 * dt; // gravity
+        this.age += dt;
+      }
+
+      isAlive() {
+        return this.age < this.lifetime && this.y < CANVAS_HEIGHT;
+      }
+
+      draw(ctx) {
+        if (this.weaponName === 'Brick') {
+          ctx.fillStyle = '#ff6600';
+          ctx.beginPath();
+          ctx.rect(this.x - 4, this.y - 4, 8, 8);
+          ctx.fill();
+        } else if (this.weaponName === 'Molotov cocktail') {
+          ctx.fillStyle = '#cc3300';
+          ctx.beginPath();
+          ctx.arc(this.x, this.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = '#ffff00';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(this.x, this.y, 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // ============================================================================
+    // MOLOTOV POOL
+    // ============================================================================
+
+    class MolotovPool {
+      constructor(x, y, damage, duration) {
+        this.x = x;
+        this.y = y;
+        this.damage = damage;
+        this.duration = duration;
+        this.age = 0;
+        this.radius = 40;
+        this.hitEnemies = new Map();
+      }
+
+      update(dt) {
+        this.age += dt;
+      }
+
+      isAlive() {
+        return this.age < this.duration;
+      }
+
+      damageEnemy(enemy) {
+        const dx = enemy.x - this.x;
+        const dy = enemy.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > this.radius + enemy.radius) return;
+
+        if (!this.hitEnemies.has(enemy)) {
+          this.hitEnemies.set(enemy, 0);
+        }
+
+        const lastDmg = this.hitEnemies.get(enemy);
+        if (this.age - lastDmg >= 0.5) {
+          enemy.takeDamage(this.damage);
+          this.hitEnemies.set(enemy, this.age);
+        }
+      }
+
+      draw(ctx) {
+        const progress = 1 - (this.age / this.duration);
+        ctx.globalAlpha = 0.6 * progress;
+
+        ctx.fillStyle = '#ff6600';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius * progress, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // ============================================================================
+    // CHAIN (Boomerang)
+    // ============================================================================
+
+    class ChainThrow {
+      constructor(x, y, angle, level) {
+        const weaponDef = WEAPONS['Chain'];
+        this.x = x;
+        this.y = y;
+        this.startX = x;
+        this.startY = y;
+        this.angle = angle;
+        this.age = 0;
+        this.maxRange = weaponDef.range[level - 1];
+        this.speed = weaponDef.speed[level - 1];
+        this.damage = weaponDef.damage[level - 1];
+        this.duration = (this.maxRange / this.speed) * 2 + 0.1;
+        this.hitEnemies = new Set();
+        this.radius = 4;
+      }
+
+      update(dt) {
+        this.age += dt;
+
+        const progress = Math.min(1, this.age / (this.duration / 2));
+
+        if (progress < 1) {
+          const dist = this.maxRange * progress;
+          this.x = this.startX + Math.cos(this.angle) * dist;
+          this.y = this.startY + Math.sin(this.angle) * dist;
+        } else {
+          const returnProgress = (progress - 1) / 1;
+          const currentDist = this.maxRange * (1 - returnProgress);
+          this.x = this.startX + Math.cos(this.angle) * currentDist;
+          this.y = this.startY + Math.sin(this.angle) * currentDist;
+        }
+      }
+
+      isAlive() {
+        return this.age < this.duration;
+      }
+
+      draw(ctx) {
+        ctx.strokeStyle = '#ffff00';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(this.startX, this.startY);
+        ctx.lineTo(this.x, this.y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffff00';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // ============================================================================
+    // BANNER (Orbiting weapon)
+    // ============================================================================
+
+    class Banner {
+      constructor(player, level) {
+        const weaponDef = WEAPONS['Banner'];
+        this.playerRef = player;
+        this.angle = 0;
+        this.orbitRadius = weaponDef.orbitRadius[level - 1];
+        this.damage = weaponDef.damage[level - 1];
+        this.knockback = weaponDef.knockback[level - 1];
+        this.level = level;
+        this.hitEnemies = new Set();
+        this.rotationSpeed = 3; // radians per second
+      }
+
+      update(dt) {
+        this.angle += this.rotationSpeed * dt;
+        this.hitEnemies.clear();
+      }
+
+      getPosition() {
+        return {
+          x: this.playerRef.x + Math.cos(this.angle) * this.orbitRadius,
+          y: this.playerRef.y + Math.sin(this.angle) * this.orbitRadius
+        };
+      }
+
+      draw(ctx) {
+        const pos = this.getPosition();
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#cc0000';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#cc0000';
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      checkHit(enemy) {
+        if (this.hitEnemies.has(enemy)) return false;
+
+        const pos = this.getPosition();
+        const dx = enemy.x - pos.x;
+        const dy = enemy.y - pos.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < 15 + enemy.radius) {
+          this.hitEnemies.add(enemy);
+          return true;
+        }
+        return false;
+      }
+    }
+
+    // ============================================================================
+    // MEGAPHONE (Aura weapon)
+    // ============================================================================
+
+    class Megaphone {
+      constructor(player, level) {
+        const weaponDef = WEAPONS['Megaphone'];
+        this.playerRef = player;
+        this.auraRadius = weaponDef.auraRadius[level - 1];
+        this.damage = weaponDef.damage[level - 1];
+        this.knockback = weaponDef.knockback[level - 1];
+        this.level = level;
+        this.lastDamageTimes = new Map();
+        this.damageInterval = 0.3;
+      }
+
+      update(dt, enemies) {
+        for (const enemy of enemies) {
+          const dx = enemy.x - this.playerRef.x;
+          const dy = enemy.y - this.playerRef.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+
+          if (dist < this.auraRadius + enemy.radius) {
+            const lastDmg = this.lastDamageTimes.get(enemy) || 0;
+            if (dt + lastDmg >= this.damageInterval) {
+              enemy.takeDamage(this.damage);
+              const angle = Math.atan2(dy, dx);
+              enemy.vx = Math.cos(angle) * this.knockback;
+              enemy.vy = Math.sin(angle) * this.knockback;
+              this.lastDamageTimes.set(enemy, 0);
+            } else {
+              this.lastDamageTimes.set(enemy, lastDmg + dt);
+            }
+          }
+        }
+      }
+
+      draw(ctx) {
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = '#ffff00';
+        ctx.beginPath();
+        ctx.arc(this.playerRef.x, this.playerRef.y, this.auraRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#ffff00';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.playerRef.x, this.playerRef.y, this.auraRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // ============================================================================
+    // PAINT BOMB ZONE
+    // ============================================================================
+
+    class PaintZone {
+      constructor(x, y, duration, slowAmount) {
+        this.x = x;
+        this.y = y;
+        this.radius = 45;
+        this.duration = duration;
+        this.age = 0;
+        this.slowAmount = slowAmount;
+        this.affectedEnemies = new Map();
+      }
+
+      update(dt) {
+        this.age += dt;
+      }
+
+      isAlive() {
+        return this.age < this.duration;
+      }
+
+      applySlowToEnemy(enemy) {
+        const dx = enemy.x - this.x;
+        const dy = enemy.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < this.radius + enemy.radius) {
+          return this.slowAmount; // Return multiplier for speed
+        }
+        return 1;
+      }
+
+      draw(ctx) {
+        const progress = 1 - (this.age / this.duration);
+        ctx.globalAlpha = 0.5 * progress;
+
+        ctx.fillStyle = '#ff6600';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius * progress, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // ============================================================================
+    // SMOKE ZONE
+    // ============================================================================
+
+    class SmokeZone {
+      constructor(x, y, radius, duration) {
+        this.x = x;
+        this.y = y;
+        this.radius = radius;
+        this.duration = duration;
+        this.age = 0;
+      }
+
+      update(dt) {
+        this.age += dt;
+      }
+
+      isAlive() {
+        return this.age < this.duration;
+      }
+
+      isEnemyInside(enemy) {
+        const dx = enemy.x - this.x;
+        const dy = enemy.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        return dist < this.radius + enemy.radius;
+      }
+
+      draw(ctx) {
+        const progress = 1 - (this.age / this.duration);
+        ctx.globalAlpha = 0.4 * progress;
+
+        ctx.fillStyle = '#999999';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // ============================================================================
+    // ENEMY PROJECTILE
+    // ============================================================================
+
+    class EnemyProjectile {
+      constructor(x, y, vx, vy, damage, debuffDuration) {
+        this.x = x;
+        this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.damage = damage;
+        this.debuffDuration = debuffDuration;
+        this.radius = 4;
+        this.age = 0;
+        this.lifetime = 5;
+      }
+
+      update(dt) {
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.age += dt;
+      }
+
+      isAlive() {
+        return this.age < this.lifetime && this.x > 0 && this.x < CANVAS_WIDTH &&
+               this.y > 0 && this.y < CANVAS_HEIGHT;
+      }
+
+      draw(ctx) {
+        ctx.fillStyle = '#ffaa00';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // ============================================================================
+    // WEAPON FIRING
+    // ============================================================================
+
+    function findNearestEnemy() {
+      let nearest = null;
+      let minDist = Infinity;
+
+      for (const enemy of enemies) {
+        const dx = enemy.x - player.x;
+        const dy = enemy.y - player.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < minDist) {
+          minDist = dist;
+          nearest = enemy;
+        }
+      }
+
+      return nearest;
+    }
+
+    function fireWeapon(weaponName) {
+      const instance = weaponInstances[weaponName];
+      if (!instance || instance.level === 0) return;
+
+      const weaponDef = WEAPONS[weaponName];
+      const cooldown = weaponDef.cooldown[instance.level - 1];
+
+      instance.lastFire += FIXED_DT;
+
+      if (instance.lastFire < cooldown) return;
+
+      instance.lastFire = 0;
+
+      if (weaponName === 'Baseball bat') {
+        const swing = new BatSwing(player.x, player.y, player.facingAngle, instance.level);
+        batSwings.push(swing);
+      } else if (weaponName === 'Brick') {
+        const nearest = findNearestEnemy();
+        const targetX = nearest?.x || player.x + Math.cos(player.facingAngle) * 500;
+        const targetY = nearest?.y || player.y + Math.sin(player.facingAngle) * 500;
+        const proj = new Projectile(player.x, player.y, targetX, targetY, weaponName, instance.level);
+        projectiles.push(proj);
+      } else if (weaponName === 'Molotov cocktail') {
+        const range = weaponDef.range[instance.level - 1];
+        const targetX = player.x + Math.cos(player.facingAngle) * range;
+        const targetY = player.y + Math.sin(player.facingAngle) * range;
+        const proj = new Projectile(player.x, player.y, targetX, targetY, weaponName, instance.level);
+        projectiles.push(proj);
+      } else if (weaponName === 'Chain') {
+        const chain = new ChainThrow(player.x, player.y, player.facingAngle, instance.level);
+        chainThrows.push(chain);
+      } else if (weaponName === 'Banner') {
+        const banner = new Banner(player, instance.level);
+        banners.push(banner);
+      } else if (weaponName === 'Paint bomb') {
+        const count = weaponDef.zoneCount[instance.level - 1];
+        for (let i = 0; i < count; i++) {
+          const angle = (Math.random() * Math.PI * 2);
+          const dist = 100 + Math.random() * 100;
+          const zoneX = player.x + Math.cos(angle) * dist;
+          const zoneY = player.y + Math.sin(angle) * dist;
+          const zone = new PaintZone(zoneX, zoneY, weaponDef.slowDuration[instance.level - 1],
+                                     weaponDef.slowAmount[instance.level - 1]);
+          paintZones.push(zone);
+        }
+      } else if (weaponName === 'Smoke grenade') {
+        const zone = new SmokeZone(player.x, player.y, weaponDef.radius[instance.level - 1],
+                                   weaponDef.duration[instance.level - 1]);
+        smokeZones.push(zone);
+      }
+    }
+
+    // ============================================================================
+    // ENEMY SYSTEM
+    // ============================================================================
+
+    let enemies = [];
+    let spawnTimer = 0;
+
+    class Enemy {
+      constructor(x, y, type) {
+        const typeDef = ENEMY_TYPES[type];
+        this.x = x;
+        this.y = y;
+        this.vx = 0;
+        this.vy = 0;
+        this.type = type;
+        this.speed = typeDef.speed[gameState.level - 1] || typeDef.speed[0];
+        this.radius = typeDef.radius;
+        this.maxHp = typeDef.hp;
+        this.hp = typeDef.hp;
+        this.damage = typeDef.damage;
+        this.lastDamageTime = 0;
+        this.damageFlashDuration = 0.1;
+
+        // Type-specific properties
+        if (type === 'Suit') {
+          this.buffRadius = typeDef.buffRadius;
+          this.buffAmount = typeDef.buffAmount;
+        } else if (type === 'Propagandist') {
+          this.shootCooldown = typeDef.shootCooldown;
+          this.shootTimer = 0;
+          this.projectileDamage = typeDef.projectileDamage[gameState.level - 1] || typeDef.projectileDamage[0];
+          this.debuffDuration = typeDef.debuffDuration;
+        }
+
+        // Debuff state
+        this.debuffed = false;
+        this.debuffEndTime = 0;
+        this.damageMultiplier = 1;
+      }
+
+      update(dt) {
+        const dx = player.x - this.x;
+        const dy = player.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > 0 && !this.isBlocked()) {
+          this.vx = (dx / dist) * this.speed;
+          this.vy = (dy / dist) * this.speed;
+        } else {
+          this.vx = 0;
+          this.vy = 0;
+        }
+
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        // Clamp to bounds
+        this.x = Math.max(this.radius, Math.min(CANVAS_WIDTH - this.radius, this.x));
+        this.y = Math.max(this.radius, Math.min(CANVAS_HEIGHT - this.radius, this.y));
+
+        this.lastDamageTime -= dt;
+
+        // Propagandist shoot
+        if (this.type === 'Propagandist') {
+          this.shootTimer += dt;
+          if (this.shootTimer >= this.shootCooldown) {
+            this.shootTimer = 0;
+            const angle = Math.atan2(player.y - this.y, player.x - this.x);
+            const speed = 150;
+            const proj = new EnemyProjectile(
+              this.x, this.y,
+              Math.cos(angle) * speed,
+              Math.sin(angle) * speed,
+              this.projectileDamage,
+              this.debuffDuration
+            );
+            enemyProjectiles.push(proj);
+          }
+        }
+
+        // Update debuff
+        if (this.debuffed && this.debuffEndTime <= 0) {
+          this.debuffed = false;
+        }
+        this.debuffEndTime -= dt;
+      }
+
+      isBlocked() {
+        for (const kettle of enemies) {
+          if (kettle.type === 'Kettle') {
+            const dx = this.x - kettle.x;
+            const dy = this.y - kettle.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < this.radius + kettle.radius + 20) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      takeDamage(amount) {
+        this.hp = Math.max(0, this.hp - amount);
+        this.lastDamageTime = this.damageFlashDuration;
+      }
+
+      applyDebuff(duration) {
+        this.debuffed = true;
+        this.debuffEndTime = duration;
+        this.speed *= 0.5; // Slow down
+      }
+
+      draw(ctx) {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+
+        const flashAmount = Math.max(0, this.lastDamageTime / this.damageFlashDuration);
+        const baseColor = flashAmount > 0 ? 255 : 0;
+
+        if (this.type === 'Skinhead goon') {
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#0033ff';
+          ctx.beginPath();
+          ctx.ellipse(0, 2, 9, 11, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#001a99';
+          ctx.beginPath();
+          ctx.arc(0, -8, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(-5, 10, 3, 4);
+          ctx.fillRect(2, 10, 3, 4);
+        } else if (this.type === 'Torchbearer') {
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#003366';
+          ctx.beginPath();
+          ctx.ellipse(0, 3, 10, 13, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffaa00';
+          ctx.beginPath();
+          ctx.arc(0, -12, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffff00';
+          ctx.beginPath();
+          ctx.arc(0, -14, 3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (this.type === 'Troll') {
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#0066cc';
+          ctx.beginPath();
+          ctx.arc(0, 0, 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffff00';
+          ctx.beginPath();
+          ctx.arc(-2, -1, 1.5, 0, Math.PI * 2);
+          ctx.arc(2, -1, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (this.type === 'Suit') {
+          // Tanky suited bureaucrat (dark blue suit)
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#001144';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12, 15, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Head
+          ctx.fillStyle = '#cc9966';
+          ctx.beginPath();
+          ctx.arc(0, -12, 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Tie
+          ctx.fillStyle = '#ff0000';
+          ctx.beginPath();
+          ctx.rect(-2, -8, 4, 6);
+          ctx.fill();
+
+          // Buff aura
+          ctx.strokeStyle = '#ffff00';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(0, 0, 20, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (this.type === 'Propagandist') {
+          // Speaker/propagandist (blue with megaphone)
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#0055ff';
+          ctx.beginPath();
+          ctx.ellipse(0, 1, 8, 10, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Head
+          ctx.fillStyle = '#cc9966';
+          ctx.beginPath();
+          ctx.arc(0, -8, 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Megaphone
+          ctx.fillStyle = '#ffaa00';
+          ctx.beginPath();
+          ctx.ellipse(12, -8, 6, 4, 0.3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (this.type === 'Kettle') {
+          // Blockade - a police line (thick blue line)
+          ctx.fillStyle = flashAmount > 0
+            ? `rgb(255, 255, 255)`
+            : '#003366';
+          ctx.beginPath();
+          ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Pattern
+          ctx.strokeStyle = '#0099ff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, this.radius - 5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // X pattern
+          ctx.beginPath();
+          ctx.moveTo(-this.radius + 5, -this.radius + 5);
+          ctx.lineTo(this.radius - 5, this.radius - 5);
+          ctx.moveTo(this.radius - 5, -this.radius + 5);
+          ctx.lineTo(-this.radius + 5, this.radius - 5);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+    }
+
+    function spawnEnemyWave(count) {
+      const types = Object.keys(ENEMY_TYPES);
+      const totalWeight = types.reduce((sum, t) => sum + ENEMY_TYPES[t].spawnWeight, 0);
+
+      for (let i = 0; i < count; i++) {
+        let random = Math.random() * totalWeight;
+        let type = types[0];
+        for (const t of types) {
+          random -= ENEMY_TYPES[t].spawnWeight;
+          if (random <= 0) {
+            type = t;
+            break;
+          }
+        }
+
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 200 + Math.random() * 80;
+        const x = player.x + Math.cos(angle) * distance;
+        const y = player.y + Math.sin(angle) * distance;
+
+        enemies.push(new Enemy(x, y, type));
+      }
+    }
+
+    // ============================================================================
+    // AUDIO MANAGER - Punk Rock Procedural Soundtrack
+    // ============================================================================
+
+    const audioManager = {
+      context: null,
+      masterGain: null,
+      distortion: null,
+      isEnabled: false,
+      muted: true,
+      nextBeatTime: 0,
+      beatCounter: 0,
+      tempo: 175, // BPM
+      beatDuration: 0,
+      scheduleTimeout: null,
+
+      init() {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        try {
+          this.context = new AudioContext();
+          this.masterGain = this.context.createGain();
+          this.masterGain.gain.value = 0.25;
+
+          // Distortion effect via WaveShaperNode
+          this.distortion = this.context.createWaveShaper();
+          const samples = 44100;
+          const curve = new Float32Array(samples);
+          for (let i = 0; i < samples; i++) {
+            const x = (i * 2) / samples - 1;
+            curve[i] = ((3 + 50 * x) / (1 + 50 * Math.abs(x)));
+          }
+          this.distortion.curve = curve;
+          this.distortion.oversample = '4x';
+
+          // Bass routing
+          const bassGain = this.context.createGain();
+          bassGain.gain.value = 0.3;
+          bassGain.connect(this.masterGain);
+
+          const guitarGain = this.context.createGain();
+          guitarGain.gain.value = 0.25;
+          guitarGain.connect(this.distortion);
+          this.distortion.connect(this.masterGain);
+
+          const drumGain = this.context.createGain();
+          drumGain.gain.value = 0.2;
+          drumGain.connect(this.masterGain);
+
+          this.masterGain.connect(this.context.destination);
+
+          this.bassGain = bassGain;
+          this.guitarGain = guitarGain;
+          this.drumGain = drumGain;
+
+          this.beatDuration = 60 / this.tempo;
+        } catch (e) {
+          console.warn('AudioContext not available', e);
+        }
+      },
+
+      start() {
+        if (!this.context) return;
+
+        if (this.context.state === 'suspended') {
+          this.context.resume().catch(() => {});
+        }
+
+        this.isEnabled = true;
+        this.nextBeatTime = this.context.currentTime;
+        this.beatCounter = 0;
+
+        if (!this.muted) {
+          this.scheduleBeatRecursive();
+        }
+      },
+
+      scheduleBeat() {
+        if (!this.isEnabled || this.muted || !this.context) return;
+
+        const now = this.context.currentTime;
+
+        this.playKick(now, 0.15);
+
+        if (this.beatCounter % 1 === 0) {
+          this.playHiHat(now);
+        }
+
+        if (this.beatCounter % 4 < 2) {
+          this.playBassNote(55, now, this.beatDuration * 0.9);
+        } else {
+          this.playBassNote(82.41, now, this.beatDuration * 0.9);
+        }
+
+        if (this.beatCounter % 4 === 0 || this.beatCounter % 4 === 2) {
+          this.playGuitar(now);
+        }
+
+        this.beatCounter++;
+      },
+
+      playKick(time, duration) {
+        const osc = this.context.createOscillator();
+        const gain = this.context.createGain();
+
+        osc.frequency.setValueAtTime(150, time);
+        osc.frequency.exponentialRampToValueAtTime(0.01, time + duration);
+
+        gain.gain.setValueAtTime(0.3, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+        osc.connect(gain);
+        gain.connect(this.drumGain);
+
+        osc.start(time);
+        osc.stop(time + duration);
+      },
+
+      playHiHat(time) {
+        const duration = this.beatDuration * 0.2;
+        const bufferSize = this.context.sampleRate * duration;
+        const buffer = this.context.createBuffer(1, bufferSize, this.context.sampleRate);
+        const data = buffer.getChannelData(0);
+
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+
+        const source = this.context.createBufferSource();
+        source.buffer = buffer;
+
+        const gain = this.context.createGain();
+        gain.gain.setValueAtTime(0.1, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+        const filter = this.context.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.value = 8000;
+
+        source.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.drumGain);
+
+        source.start(time);
+      },
+
+      playBassNote(freq, time, duration) {
+        const osc = this.context.createOscillator();
+        const gain = this.context.createGain();
+
+        osc.type = 'square';
+        osc.frequency.value = freq;
+
+        gain.gain.setValueAtTime(0.3, time);
+        gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+        osc.connect(gain);
+        gain.connect(this.bassGain);
+
+        osc.start(time);
+        osc.stop(time + duration);
+      },
+
+      playGuitar(time) {
+        const duration = this.beatDuration * 0.3;
+        const freqs = [110, 165, 220];
+
+        for (let i = 0; i < freqs.length; i++) {
+          const osc = this.context.createOscillator();
+          const gain = this.context.createGain();
+
+          osc.type = 'square';
+          osc.frequency.value = freqs[i];
+
+          gain.gain.setValueAtTime(0.15, time + i * 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.01, time + duration);
+
+          osc.connect(gain);
+          gain.connect(this.guitarGain);
+
+          osc.start(time + i * 0.01);
+          osc.stop(time + duration);
+        }
+      },
+
+      scheduleBeatRecursive() {
+        if (!this.isEnabled || this.muted) return;
+
+        const now = this.context.currentTime;
+        const scheduleAheadTime = 0.1;
+
+        while (this.nextBeatTime < now + scheduleAheadTime) {
+          this.scheduleBeat();
+          this.nextBeatTime += this.beatDuration;
+        }
+
+        this.scheduleTimeout = setTimeout(() => this.scheduleBeatRecursive(), 25);
+      },
+
+      toggle() {
+        this.muted = !this.muted;
+        gameState.audio.muted = this.muted;
+
+        if (!this.muted && this.isEnabled) {
+          this.nextBeatTime = this.context.currentTime;
+          this.scheduleBeatRecursive();
+        } else if (this.muted && this.scheduleTimeout) {
+          clearTimeout(this.scheduleTimeout);
+        }
+      }
+    };
+
+    // ============================================================================
+    // COLLISION DETECTION
+    // ============================================================================
+
+    function updateCollisions() {
+      // Bat swings vs enemies
+      for (const swing of batSwings) {
+        if (!swing.isActive()) continue;
+
+        for (const enemy of enemies) {
+          if (swing.checkHit(enemy)) {
+            enemy.takeDamage(swing.damage);
+
+            const dx = enemy.x - swing.x;
+            const dy = enemy.y - swing.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+            enemy.vx += (dx / dist) * swing.knockback;
+            enemy.vy += (dy / dist) * swing.knockback;
+          }
+        }
+      }
+
+      // Banner vs enemies
+      for (const banner of banners) {
+        for (const enemy of enemies) {
+          if (banner.checkHit(enemy)) {
+            enemy.takeDamage(banner.damage);
+
+            const pos = banner.getPosition();
+            const dx = enemy.x - pos.x;
+            const dy = enemy.y - pos.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+            enemy.vx += (dx / dist) * banner.knockback;
+            enemy.vy += (dy / dist) * banner.knockback;
+          }
+        }
+      }
+
+      // Brick projectiles vs enemies
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const proj = projectiles[i];
+        if (proj.weaponName !== 'Brick') continue;
+
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const enemy = enemies[j];
+          const dx = enemy.x - proj.x;
+          const dy = enemy.y - proj.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+
+          if (dist < proj.radius + enemy.radius) {
+            enemy.takeDamage(proj.damage);
+            projectiles.splice(i, 1);
+            break;
+          }
+        }
+      }
+
+      // Molotov projectiles - create pools on ground
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const proj = projectiles[i];
+        if (proj.weaponName !== 'Molotov cocktail') continue;
+
+        if (proj.y > CANVAS_HEIGHT - 50 || !proj.isAlive()) {
+          const pool = new MolotovPool(proj.x, Math.min(proj.y, CANVAS_HEIGHT - 40),
+                                       proj.poolDamage, proj.poolDuration);
+          molotovPools.push(pool);
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // Molotov pools vs enemies
+      for (const pool of molotovPools) {
+        for (const enemy of enemies) {
+          pool.damageEnemy(enemy);
+        }
+      }
+
+      // Chain throws vs enemies
+      for (const chain of chainThrows) {
+        for (const enemy of enemies) {
+          const dx = enemy.x - chain.x;
+          const dy = enemy.y - chain.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+
+          if (dist < chain.radius + enemy.radius && !chain.hitEnemies.has(enemy)) {
+            enemy.takeDamage(chain.damage);
+            chain.hitEnemies.add(enemy);
+
+            const knockDir = Math.atan2(dy, dx);
+            enemy.vx += Math.cos(knockDir) * 100;
+            enemy.vy += Math.sin(knockDir) * 100;
+          }
+        }
+      }
+
+      // Enemy projectiles vs player
+      for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+        const proj = enemyProjectiles[i];
+        const dx = player.x - proj.x;
+        const dy = player.y - proj.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < player.radius + proj.radius) {
+          player.takeDamage(proj.damage);
+          player.applyDebuff(proj.debuffDuration);
+          enemyProjectiles.splice(i, 1);
+        } else if (!proj.isAlive()) {
+          enemyProjectiles.splice(i, 1);
+        }
+      }
+
+      // Paint zones - slow enemies
+      for (const zone of paintZones) {
+        for (const enemy of enemies) {
+          const slowMult = zone.applySlowToEnemy(enemy);
+          enemy.speed *= slowMult;
+        }
+      }
+
+      // Smoke zones - prevent enemy targeting
+      for (const zone of smokeZones) {
+        for (const enemy of enemies) {
+          if (zone.isEnemyInside(enemy)) {
+            // Enemies in smoke can't see player, move randomly
+            if (Math.random() < 0.5) {
+              enemy.vx = (Math.random() - 0.5) * enemy.speed;
+              enemy.vy = (Math.random() - 0.5) * enemy.speed;
+            }
+          }
+        }
+      }
+
+      // XP drops vs player
+      for (let i = xpDrops.length - 1; i >= 0; i--) {
+        const drop = xpDrops[i];
+        const dx = player.x - drop.x;
+        const dy = player.y - drop.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < player.radius + drop.radius) {
+          gameState.xp += drop.amount;
+          xpDrops.splice(i, 1);
+        } else if (!drop.isAlive()) {
+          xpDrops.splice(i, 1);
+        }
+      }
+
+      // Suit buff - buff nearby enemies
+      for (const enemy of enemies) {
+        enemy.damageMultiplier = 1;
+      }
+      for (const suit of enemies) {
+        if (suit.type === 'Suit') {
+          for (const enemy of enemies) {
+            if (enemy === suit) continue;
+            const dx = enemy.x - suit.x;
+            const dy = enemy.y - suit.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < suit.buffRadius) {
+              // Apply buff (temporarily increase damage)
+              enemy.damageMultiplier = suit.buffAmount;
+            }
+          }
+        }
+      }
+
+      // Kettle collision with player
+      for (const kettle of enemies) {
+        if (kettle.type === 'Kettle') {
+          const dx = player.x - kettle.x;
+          const dy = player.y - kettle.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+
+          if (dist < player.radius + kettle.radius + 30) {
+            // Push player away
+            const angle = Math.atan2(dy, dx);
+            player.x += Math.cos(angle) * 2;
+            player.y += Math.sin(angle) * 2;
+          }
+        }
+      }
+
+      // Enemies vs player (contact damage)
+      for (const enemy of enemies) {
+        const dx = player.x - enemy.x;
+        const dy = player.y - enemy.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < player.radius + enemy.radius) {
+          const dmg = (enemy.damage || 0) * (enemy.damageMultiplier || 1);
+          if (dmg > 0) {
+            player.takeDamage(dmg * FIXED_DT);
+          }
+        }
+      }
+
+      // Check for level-up condition
+      if (gameState.xp >= gameState.xpNeeded && gameState.mode === 'running') {
+        gameState.mode = 'level-up';
+        gameState.xp -= gameState.xpNeeded;
+        gameState.xpNeeded = Math.floor(gameState.xpNeeded * 1.1);
+        generateLevelUpChoices();
+      }
+    }
+
+    // ============================================================================
+    // LEVEL-UP SYSTEM
+    // ============================================================================
+
+    let levelUpChoices = [];
+    let selectedChoice = -1;
+
+    function generateLevelUpChoices() {
+      levelUpChoices = [];
+      selectedChoice = -1;
+
+      const weaponNames = Object.keys(WEAPONS);
+      const ownedWeapons = gameState.weapons;
+      const unownedWeapons = weaponNames.filter(w => !ownedWeapons.includes(w));
+
+      // Offer upgrading an owned weapon
+      if (ownedWeapons.length > 0) {
+        const randomOwned = ownedWeapons[Math.floor(Math.random() * ownedWeapons.length)];
+        const instance = weaponInstances[randomOwned];
+        if (instance.level < 8) {
+          levelUpChoices.push({
+            type: 'upgrade',
+            weapon: randomOwned,
+            label: `${randomOwned} → Level ${instance.level + 1}`
+          });
+        }
+      }
+
+      // Offer a new weapon if available
+      if (unownedWeapons.length > 0 && levelUpChoices.length < 3) {
+        const newWeapon = unownedWeapons[Math.floor(Math.random() * unownedWeapons.length)];
+        levelUpChoices.push({
+          type: 'new',
+          weapon: newWeapon,
+          label: `Unlock ${newWeapon}`
+        });
+      }
+
+      // Fill remaining slots with upgrades
+      while (levelUpChoices.length < 3 && ownedWeapons.length > 0) {
+        const randomOwned = ownedWeapons[Math.floor(Math.random() * ownedWeapons.length)];
+        const instance = weaponInstances[randomOwned];
+        const label = `${randomOwned} → Level ${instance.level + 1}`;
+
+        if (!levelUpChoices.find(c => c.label === label) && instance.level < 8) {
+          levelUpChoices.push({
+            type: 'upgrade',
+            weapon: randomOwned,
+            label
+          });
+        }
+      }
+
+      if (levelUpChoices.length < 3) {
+        levelUpChoices.push({
+          type: 'passive',
+          weapon: 'Health+',
+          label: 'Increase Max HP'
+        });
+      }
+
+      levelUpChoices = levelUpChoices.slice(0, 3);
+    }
+
+    function selectLevelUpChoice(index) {
+      if (index < 0 || index >= levelUpChoices.length) return;
+
+      const choice = levelUpChoices[index];
+
+      if (choice.type === 'new') {
+        gameState.weapons.push(choice.weapon);
+        weaponInstances[choice.weapon].level = 1;
+      } else if (choice.type === 'upgrade') {
+        weaponInstances[choice.weapon].level = Math.min(8, weaponInstances[choice.weapon].level + 1);
+      } else if (choice.type === 'passive') {
+        if (choice.weapon === 'Health+') {
+          player.maxHp += 20;
+          player.hp = player.maxHp;
+        }
+      }
+
+      gameState.mode = 'running';
+      levelUpChoices = [];
+    }
+
+    // ============================================================================
+    // RENDERING
+    // ============================================================================
+
+    function drawTitleScreen() {
+      ctx.fillStyle = '#0a0a0a';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      const centerX = CANVAS_WIDTH / 2;
+      const centerY = CANVAS_HEIGHT / 2;
+
+      ctx.fillStyle = '#ff0000';
+      ctx.font = 'bold 48px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('ANTIFA SURVIVORS', centerX, 80);
+
+      const artY = centerY - 60;
+
+      ctx.strokeStyle = '#ff0000';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (let i = 0; i < 3; i++) {
+        const sx = centerX - 120 + i * 50;
+        const sy = artY;
+        const angle = Math.PI * 1.25;
+        const length = 40;
+
+        const ex = sx + Math.cos(angle) * length;
+        const ey = sy + Math.sin(angle) * length;
+
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        const headSize = 8;
+        const headAngle1 = angle + Math.PI * 0.25;
+        const headAngle2 = angle - Math.PI * 0.25;
+
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + Math.cos(headAngle1) * headSize, ey + Math.sin(headAngle1) * headSize);
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + Math.cos(headAngle2) * headSize, ey + Math.sin(headAngle2) * headSize);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#000000';
+      const flagX1 = centerX - 80;
+      const flagY = artY + 40;
+      ctx.fillRect(flagX1 - 20, flagY, 35, 50);
+      ctx.strokeStyle = '#888888';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(flagX1 - 2, flagY);
+      ctx.lineTo(flagX1 - 2, flagY + 60);
+      ctx.stroke();
+
+      ctx.fillStyle = '#cc0000';
+      const flagX2 = centerX - 10;
+      ctx.fillRect(flagX2 - 20, flagY, 35, 50);
+      ctx.beginPath();
+      ctx.moveTo(flagX2 - 2, flagY);
+      ctx.lineTo(flagX2 - 2, flagY + 60);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '16px Arial';
+      ctx.textAlign = 'center';
+      const instructY = CANVAS_HEIGHT - 120;
+      ctx.fillText('Press SPACE or ENTER to start', centerX, instructY);
+      ctx.fillText('or tap the screen', centerX, instructY + 30);
+
+      ctx.font = 'italic 13px Arial';
+      ctx.fillStyle = '#aaaaaa';
+      ctx.fillText('A Vampire Survivors-style antifascist wave shooter', centerX, instructY + 60);
+    }
+
+    function drawHUD() {
+      ctx.font = 'bold 18px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+
+      ctx.fillText(`KILLS: ${gameState.kills}`, 20, 35);
+      ctx.fillText(`LEVEL: ${gameState.level}`, 20, 65);
+
+      const mins = Math.floor(gameState.elapsed / 60);
+      const secs = Math.floor(gameState.elapsed % 60);
+      const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
+      ctx.fillText(`TIME: ${timeStr}`, 20, 95);
+
+      const barWidth = 180;
+      const barHeight = 24;
+      const barX = CANVAS_WIDTH - barWidth - 20;
+      const barY = 20;
+
+      ctx.fillStyle = '#333333';
+      ctx.fillRect(barX, barY, barWidth, barHeight);
+
+      const hpPercent = Math.max(0, player.hp / player.maxHp);
+      if (hpPercent > 0.6) ctx.fillStyle = '#00ff00';
+      else if (hpPercent > 0.3) ctx.fillStyle = '#ffff00';
+      else ctx.fillStyle = '#ff0000';
+
+      ctx.fillRect(barX, barY, barWidth * hpPercent, barHeight);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(barX, barY, barWidth, barHeight);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`HP: ${Math.ceil(player.hp)} / ${player.maxHp}`, barX + barWidth / 2, barY + 17);
+
+      const xpBarX = 20;
+      const xpBarY = CANVAS_HEIGHT - 50;
+      const xpBarWidth = 200;
+      const xpBarHeight = 15;
+
+      ctx.fillStyle = '#333333';
+      ctx.fillRect(xpBarX, xpBarY, xpBarWidth, xpBarHeight);
+
+      const xpPercent = gameState.xp / gameState.xpNeeded;
+      ctx.fillStyle = '#00aaff';
+      ctx.fillRect(xpBarX, xpBarY, xpBarWidth * xpPercent, xpBarHeight);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(xpBarX, xpBarY, xpBarWidth, xpBarHeight);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`XP: ${gameState.xp.toFixed(0)} / ${gameState.xpNeeded}`, xpBarX + 5, xpBarY + 12);
+
+      const audioBtnX = CANVAS_WIDTH - 60;
+      const audioBtnY = CANVAS_HEIGHT - 50;
+      ctx.fillStyle = audioManager.muted ? '#ff4444' : '#44ff44';
+      ctx.fillRect(audioBtnX, audioBtnY, 50, 30);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(audioBtnX, audioBtnY, 50, 30);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(audioManager.muted ? 'MUTE' : 'SOUND', audioBtnX + 25, audioBtnY + 20);
+
+      ctx.font = '14px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ff6666';
+      ctx.fillText(`ENEMIES: ${enemies.length}`, 20, CANVAS_HEIGHT - 20);
+
+      ctx.font = '12px monospace';
+      ctx.fillStyle = '#aaaaff';
+      gameState.weapons.forEach((weapon, idx) => {
+        const level = weaponInstances[weapon].level;
+        ctx.fillText(`${weapon} Lv${level}`, 20, 130 + idx * 18);
+      });
+    }
+
+    function drawLevelUpScreen() {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      ctx.fillStyle = '#ffff00';
+      ctx.font = 'bold 40px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('LEVEL UP!', CANVAS_WIDTH / 2, 100);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '18px Arial';
+      ctx.fillText('Choose an upgrade:', CANVAS_WIDTH / 2, 150);
+
+      const boxWidth = 300;
+      const boxHeight = 80;
+      const spacing = 20;
+      const totalHeight = levelUpChoices.length * (boxHeight + spacing) - spacing;
+      const startY = (CANVAS_HEIGHT - totalHeight) / 2;
+
+      levelUpChoices.forEach((choice, idx) => {
+        const boxX = (CANVAS_WIDTH - boxWidth) / 2;
+        const boxY = startY + idx * (boxHeight + spacing);
+
+        ctx.fillStyle = '#333366';
+        ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+
+        ctx.strokeStyle = '#6666ff';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(boxX, boxY, boxWidth, boxHeight);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '18px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(choice.label, CANVAS_WIDTH / 2, boxY + boxHeight / 2 + 8);
+      });
+
+      ctx.fillStyle = '#cccccc';
+      ctx.font = '14px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('Press 1, 2, 3 or click to choose', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 50);
+    }
+
+    // ============================================================================
+    // GAME LOOP
+    // ============================================================================
+
+    let lastTime = Date.now();
+    let accumulator = 0;
+    let autoplayDelayRemaining = 1;
+
+    function gameLoop() {
+      const now = Date.now();
+      const deltaTime = (now - lastTime) / 1000;
+      lastTime = now;
+      accumulator += deltaTime;
+
+      const maxDelta = 0.1;
+      if (accumulator > maxDelta) {
+        accumulator = maxDelta;
+      }
+
+      while (accumulator >= FIXED_DT) {
+        if (gameState.mode === 'title' && AUTO_PLAY) {
+          autoplayDelayRemaining -= FIXED_DT;
+          if (autoplayDelayRemaining <= 0) {
+            inputManager.startGame();
+          }
+        }
+
+        if (gameState.mode === 'running') {
+          player.update(FIXED_DT);
+
+          for (const weaponName of gameState.weapons) {
+            fireWeapon(weaponName);
+          }
+
+          for (const enemy of enemies) {
+            enemy.update(FIXED_DT);
+          }
+
+          for (const proj of projectiles) {
+            proj.update(FIXED_DT);
+          }
+
+          for (const swing of batSwings) {
+            swing.update(FIXED_DT);
+          }
+
+          for (const banner of banners) {
+            banner.update(FIXED_DT);
+          }
+
+          for (const chain of chainThrows) {
+            chain.update(FIXED_DT);
+          }
+
+          for (const pool of molotovPools) {
+            pool.update(FIXED_DT);
+          }
+
+          for (const zone of paintZones) {
+            zone.update(FIXED_DT);
+          }
+
+          for (const zone of smokeZones) {
+            zone.update(FIXED_DT);
+          }
+
+          for (const drop of xpDrops) {
+            drop.update(FIXED_DT);
+          }
+
+          for (const proj of enemyProjectiles) {
+            proj.update(FIXED_DT);
+          }
+
+          // Update megaphone aura
+          for (const weaponName of gameState.weapons) {
+            const instance = weaponInstances[weaponName];
+            if (weaponName === 'Megaphone' && instance.level > 0) {
+              const megaphone = new Megaphone(player, instance.level);
+              megaphone.update(FIXED_DT, enemies);
+            }
+          }
+
+          updateCollisions();
+
+          for (let i = enemies.length - 1; i >= 0; i--) {
+            if (enemies[i].hp <= 0) {
+              const enemy = enemies[i];
+              xpDrops.push(new XpDrop(enemy.x, enemy.y, 10));
+              enemies.splice(i, 1);
+              gameState.kills++;
+            }
+          }
+
+          projectiles = projectiles.filter(p => p.isAlive());
+          batSwings = batSwings.filter(s => s.isActive());
+          chainThrows = chainThrows.filter(c => c.isAlive());
+          molotovPools = molotovPools.filter(p => p.isAlive());
+          paintZones = paintZones.filter(z => z.isAlive());
+          smokeZones = smokeZones.filter(z => z.isAlive());
+
+          spawnTimer += FIXED_DT;
+          const baseSpawnInterval = Math.max(0.5, 2 - (gameState.level - 1) * 0.08);
+          const spawnCount = Math.floor(1 + gameState.level * 0.5);
+
+          if (spawnTimer >= baseSpawnInterval) {
+            spawnEnemyWave(spawnCount);
+            spawnTimer = 0;
+          }
+
+          const nextLevelTime = gameState.level * 30;
+          if (gameState.elapsed < nextLevelTime && gameState.elapsed + FIXED_DT >= nextLevelTime) {
+            gameState.level++;
+          }
+
+          gameState.elapsed += FIXED_DT;
+
+          gameState.enemies = enemies.length;
+          gameState.player = { x: player.x, y: player.y };
+          gameState.alive = player.hp > 0;
+          gameState.audio.playing = audioManager.isEnabled;
+        }
+
+        accumulator -= FIXED_DT;
+      }
+
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      if (gameState.mode === 'title') {
+        drawTitleScreen();
+        if (audioManager.isEnabled && !audioManager.muted && !audioManager.scheduleTimeout) {
+          audioManager.scheduleBeatRecursive();
+        }
+      } else if (gameState.mode === 'running') {
+        // Draw paint zones
+        for (const zone of paintZones) {
+          zone.draw(ctx);
+        }
+
+        // Draw smoke zones
+        for (const zone of smokeZones) {
+          zone.draw(ctx);
+        }
+
+        // Draw molotov pools
+        for (const pool of molotovPools) {
+          pool.draw(ctx);
+        }
+
+        for (const enemy of enemies) {
+          enemy.draw(ctx);
+        }
+
+        // Draw enemy projectiles
+        for (const proj of enemyProjectiles) {
+          proj.draw(ctx);
+        }
+
+        for (const pool of molotovPools) {
+          pool.draw(ctx);
+        }
+
+        for (const swing of batSwings) {
+          swing.draw(ctx);
+        }
+
+        // Draw banners
+        for (const banner of banners) {
+          banner.draw(ctx);
+        }
+
+        // Draw megaphone aura
+        for (const weaponName of gameState.weapons) {
+          const instance = weaponInstances[weaponName];
+          if (weaponName === 'Megaphone' && instance.level > 0) {
+            const megaphone = new Megaphone(player, instance.level);
+            megaphone.draw(ctx);
+          }
+        }
+
+        for (const proj of projectiles) {
+          proj.draw(ctx);
+        }
+
+        for (const chain of chainThrows) {
+          chain.draw(ctx);
+        }
+
+        for (const drop of xpDrops) {
+          drop.draw(ctx);
+        }
+
+        player.draw(ctx);
+
+        drawHUD();
+      } else if (gameState.mode === 'level-up') {
+        for (const enemy of enemies) {
+          enemy.draw(ctx);
+        }
+        for (const pool of molotovPools) {
+          pool.draw(ctx);
+        }
+        for (const swing of batSwings) {
+          swing.draw(ctx);
+        }
+        for (const proj of projectiles) {
+          proj.draw(ctx);
+        }
+        for (const chain of chainThrows) {
+          chain.draw(ctx);
+        }
+        for (const drop of xpDrops) {
+          drop.draw(ctx);
+        }
+        player.draw(ctx);
+
+        drawLevelUpScreen();
+      } else if (gameState.mode === 'ended') {
+        for (const enemy of enemies) {
+          enemy.draw(ctx);
+        }
+        for (const pool of molotovPools) {
+          pool.draw(ctx);
+        }
+        for (const swing of batSwings) {
+          swing.draw(ctx);
+        }
+        for (const proj of projectiles) {
+          proj.draw(ctx);
+        }
+        for (const chain of chainThrows) {
+          chain.draw(ctx);
+        }
+        for (const drop of xpDrops) {
+          drop.draw(ctx);
+        }
+        player.draw(ctx);
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        ctx.fillStyle = '#ff0000';
+        ctx.font = 'bold 64px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('DEFEATED', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 80);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '32px Arial';
+        ctx.fillText(`Kills: ${gameState.kills}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 20);
+
+        ctx.font = '24px Arial';
+        const mins = Math.floor(gameState.elapsed / 60);
+        const secs = Math.floor(gameState.elapsed % 60);
+        ctx.fillText(`Survived: ${mins}m ${secs}s`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 70);
+
+        ctx.font = '16px Arial';
+        ctx.fillStyle = '#cccccc';
+        ctx.fillText('Reload to play again', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 140);
+      }
+
+      window.__state = {
+        mode: gameState.mode,
+        alive: gameState.alive,
+        kills: gameState.kills,
+        level: gameState.level,
+        elapsed: gameState.elapsed,
+        weapons: gameState.weapons,
+        enemies: gameState.enemies,
+        player: { ...gameState.player },
+        autoplay: gameState.autoplay,
+        audio: { ...gameState.audio },
+        ended: gameState.ended,
+        xp: gameState.xp,
+        xpNeeded: gameState.xpNeeded
+      };
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // ============================================================================
+    // INITIALIZATION
+    // ============================================================================
+
+    window.addEventListener('load', () => {
+      inputManager.init();
+      audioManager.init();
+      gameLoop();
+    });
+
+    window.addEventListener('resize', () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    });
+  </script>
+</body>
+</html>

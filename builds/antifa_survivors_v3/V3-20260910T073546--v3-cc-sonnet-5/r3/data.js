@@ -1,0 +1,220 @@
+// ---------------------------------------------------------------------------
+// Antifa Survivors -- declarative game data.
+// Weapons, enemies, passives, evolutions and upgrades all live here as plain
+// data so the generic systems in game.js never special-case an individual
+// item. Later rounds append to these arrays; they do not add new switch
+// statements to the engine.
+// ---------------------------------------------------------------------------
+
+// Helper: build N levels by scaling a base stat block with per-level growth.
+function scaleLevels(base, growth, count) {
+  const levels = [];
+  for (let i = 0; i < count; i++) {
+    const lvl = { level: i + 1 };
+    for (const key in base) {
+      const g = growth[key] || 0;
+      lvl[key] = base[key] + g * i;
+    }
+    levels.push(lvl);
+  }
+  return levels;
+}
+
+const WEAPONS = [
+  {
+    id: 'bat',
+    name: 'Baseball bat',
+    family: 'whip',
+    startingWeapon: true,
+    desc: 'Melee arc in the facing direction, knockback, short cooldown.',
+    levels: scaleLevels(
+      { damage: 12, cooldown: 0.85, range: 78, arcDeg: 110, knockback: 260 },
+      { damage: 4, cooldown: -0.05, range: 4, arcDeg: 4, knockback: 15 },
+      8
+    ),
+  },
+  {
+    id: 'brick',
+    name: 'Brick',
+    family: 'magic-wand',
+    desc: 'Auto-targets the nearest enemy, thrown projectile, reliable.',
+    levels: scaleLevels(
+      { damage: 9, cooldown: 1.05, speed: 360, pierce: 1, amount: 0 },
+      { damage: 3, cooldown: -0.06, speed: 8, pierce: 0.35, amount: 0.32 },
+      8
+    ),
+  },
+  {
+    id: 'molotov',
+    name: 'Molotov cocktail',
+    family: 'fire-wand',
+    desc: 'Thrown in an arc, shatters into a burning pool that damages over time.',
+    levels: scaleLevels(
+      { damage: 5, cooldown: 2.1, throwRange: 250, poolRadius: 52, poolDuration: 3.2, tickInterval: 0.5 },
+      { damage: 2, cooldown: -0.09, throwRange: 8, poolRadius: 4, poolDuration: 0.28, tickInterval: -0.015 },
+      8
+    ),
+  },
+  {
+    id: 'chain',
+    name: 'Chain',
+    family: 'cross',
+    desc: 'Thrown out and returns, pierces everything on both legs.',
+    levels: scaleLevels(
+      { damage: 10, cooldown: 1.5, speed: 430, maxRange: 290 },
+      { damage: 3.2, cooldown: -0.055, speed: 12, maxRange: 12 },
+      8
+    ),
+  },
+  {
+    id: 'banner',
+    name: 'Banner',
+    family: 'orbit',
+    sustained: true,
+    desc: 'Orbits the player in a wide sweep, damaging and knocking back anything it clips.',
+    levels: scaleLevels(
+      { damage: 7, count: 1, radius: 88, angularSpeed: 2.2, knockback: 210, hitCooldown: 0.45 },
+      { damage: 2.3, count: 0.29, radius: 5, angularSpeed: 0.09, knockback: 14, hitCooldown: -0.018 },
+      8
+    ),
+  },
+  {
+    id: 'megaphone',
+    name: 'Megaphone',
+    family: 'aura',
+    sustained: true,
+    desc: 'Constant damaging aura around you that repels and staggers enemies.',
+    levels: scaleLevels(
+      { damage: 4, radius: 95, tickInterval: 0.55, knockback: 120, staggerDuration: 0.3 },
+      { damage: 1.5, radius: 6, tickInterval: -0.02, knockback: 9, staggerDuration: 0.018 },
+      8
+    ),
+  },
+  {
+    id: 'paintbomb',
+    name: 'Paint bomb',
+    family: 'zone-drop',
+    desc: 'Splatters paint at random nearby spots -- slows enemies and throws off their aim.',
+    levels: scaleLevels(
+      { damage: 3, cooldown: 2.6, radius: 68, dropRange: 240, duration: 3.4, tickInterval: 0.5, slowMult: 0.58, accuracyDebuff: 0.5 },
+      { damage: 1.1, cooldown: -0.08, radius: 5, dropRange: 8, duration: 0.28, tickInterval: -0.014, slowMult: -0.028, accuracyDebuff: 0.035 },
+      8
+    ),
+  },
+  {
+    id: 'smoke',
+    name: 'Smoke grenade',
+    family: 'zone-defensive',
+    desc: 'Drops a defensive smoke cloud -- enemies inside lose track of you.',
+    levels: scaleLevels(
+      { cooldown: 5.4, radius: 105, duration: 2.8 },
+      { cooldown: -0.14, radius: 7, duration: 0.32 },
+      8
+    ),
+  },
+];
+
+const ENEMIES = [
+  {
+    id: 'skinhead',
+    name: 'Skinhead goon',
+    tags: ['baseline', 'melee'],
+    weight: 5,
+    hp: 18,
+    speed: 96,
+    contactDamage: 9,
+    radius: 15,
+    xp: 5,
+    jacketColor: '#2b2b2b',
+    bootColor: '#161616',
+  },
+  {
+    id: 'torchbearer',
+    name: 'Torchbearer',
+    tags: ['melee', 'formation'],
+    weight: 2,
+    formation: true,
+    hp: 34,
+    speed: 52,
+    contactDamage: 13,
+    radius: 16,
+    xp: 9,
+    jacketColor: '#3a2a1a',
+    bootColor: '#1a1208',
+  },
+  {
+    id: 'troll',
+    name: 'Troll',
+    tags: ['swarm', 'melee'],
+    weight: 0,
+    swarmOnly: true,
+    hp: 6,
+    speed: 148,
+    contactDamage: 4,
+    radius: 8,
+    xp: 2,
+    jacketColor: '#4a1f5c',
+    bootColor: '#20101f',
+  },
+  {
+    id: 'suit',
+    name: 'Suit',
+    tags: ['tanky', 'buffer'],
+    weight: 1.3,
+    hp: 75,
+    speed: 58,
+    contactDamage: 0,
+    radius: 18,
+    xp: 15,
+    buffRadius: 170,
+    buffSpeedMult: 1.3,
+    buffDamageMult: 1.3,
+    jacketColor: '#16264a',
+    bootColor: '#0a0a0a',
+  },
+  {
+    id: 'propagandist',
+    name: 'Propagandist',
+    tags: ['ranged', 'debuff'],
+    weight: 1.6,
+    hp: 20,
+    speed: 72,
+    contactDamage: 5,
+    radius: 14,
+    xp: 11,
+    ranged: true,
+    keepDistance: 260,
+    fireRange: 420,
+    fireCooldownBase: 1.85,
+    projectileSpeed: 250,
+    projectileDamage: 7,
+    debuffDuration: 2.2,
+    debuffSlowMult: 0.55,
+    jacketColor: '#4a3a18',
+    bootColor: '#1a1208',
+  },
+  {
+    id: 'kettle',
+    name: 'Kettle',
+    tags: ['blockade', 'solid'],
+    weight: 1.0,
+    hp: 90,
+    speed: 16,
+    contactDamage: 3,
+    radius: 30,
+    xp: 17,
+    solid: true,
+    jacketColor: '#242424',
+    bootColor: '#0d0d0d',
+  },
+];
+
+// Filler options offered on a level-up when not enough new weapons or
+// upgradeable weapons remain in the pool. Kept as data so the level-up
+// system never special-cases them beyond looking up `apply`.
+const FALLBACK_UPGRADES = [
+  { id: 'vitality', name: 'Field medic', desc: '+20 max HP, full heal' },
+];
+
+// Exposed globally -- no module system, plain script tags off index.html.
+window.GAME_DATA = { WEAPONS, ENEMIES, FALLBACK_UPGRADES };

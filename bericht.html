@@ -1,0 +1,1656 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="./">
+<title>Arena — Bericht</title>
+<link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%230a0b0f'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23ff2e88' stroke-width='2'/%3E%3Cg stroke='%2300ff9c' stroke-width='2.6' fill='none' stroke-linecap='square'%3E%3Cg transform='translate(-3.2,-3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg transform='translate(3.2,3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
+<style>
+ /* Bewusst EIN Erscheinungsbild, hell wie dunkel: das Blatt setzt seine Farben selbst.
+    Kontraste sind gegen den dunklen Grund geprueft -- Neon ist Akzent, nie Fliesstext. */
+ :root{--bg:#0a0b0f;--panel:#12141b;--panel2:#171a23;--line:#242938;--fg:#d7dbe3;
+        --dim:#79839a;--neon:#00ff9c;--mag:#ff2e88;--cy:#22d3ee;--amber:#ffc14d;
+        --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace}
+ *{box-sizing:border-box}
+ html{background:var(--bg)}
+ body{margin:0;color:var(--fg);background:
+      radial-gradient(1200px 600px at 12% -10%,rgba(0,255,156,.07),transparent 60%),
+      radial-gradient(900px 500px at 90% 0%,rgba(255,46,136,.06),transparent 55%),
+      var(--bg);
+      font:15px/1.55 var(--mono);letter-spacing:.01em;
+      background-attachment:fixed}
+ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.16;
+      background:repeating-linear-gradient(180deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px)}
+ .wrap{max-width:74rem;margin:0 auto;padding:0 1rem 5rem;position:relative;z-index:2}
+ header{position:sticky;top:0;z-index:6;
+      background:linear-gradient(180deg,rgba(10,11,15,.97),rgba(10,11,15,.86));
+      backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:.85rem 0 0}
+ header .wrap{padding-bottom:0}
+ h1{display:flex;align-items:center;gap:.6rem;font-size:1rem;margin:0 0 .25rem;
+     text-transform:uppercase;letter-spacing:.22em;color:var(--neon);
+     text-shadow:0 0 14px rgba(0,255,156,.45)}
+ h1 .logo{flex:0 0 auto;color:var(--neon);
+     filter:drop-shadow(0 0 6px rgba(0,255,156,.55))}
+ h1 .logo circle{stroke:var(--mag);filter:drop-shadow(0 0 5px rgba(255,46,136,.5))}
+ h1 span{display:inline-block}
+ h1 span::after{content:"";display:inline-block;width:.5rem;height:1em;margin-left:.35rem;
+     background:var(--mag);vertical-align:-.15em;animation:blink 1.2s steps(1) infinite}
+ @keyframes blink{50%{opacity:0}}
+ @media(prefers-reduced-motion:reduce){ h1 span::after{animation:none} }
+ .lead{color:var(--dim);font-size:.8rem;margin:0 0 .7rem}
+ .lead b{color:var(--cy);font-weight:600}
+ nav{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.75rem;scrollbar-width:thin}
+ nav a{flex:0 0 auto;padding:.3rem .7rem;border:1px solid var(--line);border-radius:2px;
+        text-decoration:none;color:var(--dim);font-size:.75rem;white-space:nowrap;
+        background:var(--panel);transition:.12s}
+ nav a:hover,nav a:focus{border-color:var(--neon);color:var(--neon);
+        box-shadow:0 0 0 1px rgba(0,255,156,.25),0 0 12px rgba(0,255,156,.18)}
+ nav a small{color:#4d566b;margin-left:.4rem}
+ section{margin:2.4rem 0 0;scroll-margin-top:9rem}
+ h2{font-size:.9rem;margin:0 0 .1rem;font-weight:600;color:var(--fg);
+     text-transform:uppercase;letter-spacing:.12em}
+ h2::before{content:"// ";color:var(--mag)}
+ p.setup{color:var(--dim);font-size:.75rem;margin:.15rem 0 .85rem;word-break:break-word}
+ p.setup::before{content:"$ ";color:var(--neon)}
+ .rowhead{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:1.25rem 0 .15rem}
+ .rowlab{font-size:.82rem;font-weight:600;color:var(--cy);letter-spacing:.04em;
+          text-decoration:none;scroll-margin-top:9rem}
+ .rowlab:hover{color:var(--neon)}
+ .rowhead{scroll-margin-top:9rem}
+ .strip{display:inline-flex;gap:3px}
+ .strip i{width:.8rem;height:.8rem;border-radius:1px;display:block}
+ .strip i.g{background:var(--neon);box-shadow:0 0 8px rgba(0,255,156,.55)}
+ .strip i.y{background:var(--amber);box-shadow:0 0 8px rgba(255,193,77,.45)}
+ .strip i.r{background:var(--mag);box-shadow:0 0 8px rgba(255,46,136,.5)}
+ .strip i.u{background:#232838}
+ .badge{font-size:.72rem;padding:.14rem .55rem;border-radius:2px;white-space:nowrap;
+         border:1px solid currentColor;letter-spacing:.06em}
+ .badge.g{color:var(--neon)} .badge.y{color:var(--amber)} .badge.r{color:var(--mag)}
+ .chips{display:grid;gap:.55rem;grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr))}
+ .card{border:1px solid var(--line);border-radius:3px;padding:.6rem .65rem .55rem;
+        background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .card .hd{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+ .card .rd{font-weight:800;font-size:.9rem;letter-spacing:.1em;text-transform:uppercase}
+ .card .sc{font-size:.78rem;color:var(--dim);white-space:nowrap}
+ .card.hi .sc{color:var(--neon)} .card.lo .sc{color:var(--mag)}
+ .card.mid .sc{color:var(--amber)} .card.v1 .sc{color:var(--cy)}
+ .card .warn{color:var(--amber);font-size:.68rem;line-height:1.3;margin-top:.25rem}
+ /* Zwei gleich breite, deutlich beschriftete Knoepfe. Mindesthoehe fuer den Daumen. */
+ .btns{display:grid;grid-template-columns:1fr 1fr;gap:.35rem;margin-top:.5rem}
+ .btn{display:flex;align-items:center;justify-content:center;min-height:2.35rem;
+       border:1px solid var(--line);border-radius:2px;text-decoration:none;
+       font-size:.72rem;font-weight:700;letter-spacing:.08em;background:var(--panel);
+       color:var(--fg);transition:.12s}
+ .btn.play{border-color:rgba(0,255,156,.45);color:var(--neon)}
+ .btn.play:hover,.btn.play:focus{background:rgba(0,255,156,.10);
+       box-shadow:0 0 14px rgba(0,255,156,.18)}
+ .btn.auto{border-color:rgba(255,46,136,.45);color:var(--mag)}
+ .btn.auto:hover,.btn.auto:focus{background:rgba(255,46,136,.10);
+       box-shadow:0 0 14px rgba(255,46,136,.18)}
+ @media(max-width:26rem){ .chips{grid-template-columns:1fr} }
+ .tabs{display:flex;gap:.3rem;margin:0 0 .7rem}
+ .tab{padding:.4rem .9rem;border:1px solid var(--line);border-bottom:none;
+       border-radius:3px 3px 0 0;text-decoration:none;color:var(--dim);font-size:.75rem;
+       font-weight:700;letter-spacing:.1em;background:var(--panel)}
+ .tab.on{color:var(--neon);border-color:rgba(0,255,156,.5);background:var(--panel2)}
+ .tab:hover{color:var(--cy)}
+ .kpis{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));
+        margin:.6rem 0}
+ .kpi{border:1px solid var(--line);border-radius:3px;padding:.7rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .kpi b{display:block;font-size:1.4rem;color:var(--cy);line-height:1.1}
+ .kpi span{color:var(--dim);font-size:.72rem}
+ .scroll{overflow-x:auto}
+ table{border-collapse:collapse;width:100%;font-size:.76rem;min-width:44rem}
+ th,td{text-align:right;padding:.32rem .5rem;border-bottom:1px solid var(--line);
+        white-space:nowrap}
+ th:first-child,td:first-child{text-align:left}
+ th{color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em;
+     font-size:.68rem}
+ td.ok{color:var(--neon)} td.bad{color:var(--mag)} td.dim{color:var(--dim)}
+ i.noop{color:var(--amber);font-style:normal}
+ .legend{color:var(--dim);font-size:.76rem;margin:2.5rem 0 0;border-top:1px solid var(--line);
+          padding-top:.85rem}
+ .legend b{color:var(--fg)} .legend code{color:var(--cy)}
+ .empty{color:var(--dim);font-style:italic}
+ /* Sticker-Wand: echte Aufkleberformen statt Textrahmen. Fixiert, hinter allem, ohne
+    Mausfang. Deckkraft niedrig -- Dekoration darf den Fliesstext nicht angreifen. */
+ .stickers{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;
+            opacity:.17;user-select:none;height:100%}
+ .stickers .st{position:absolute;transform:rotate(var(--r));transform-origin:center;
+    font-family:var(--mono);font-weight:800;text-transform:uppercase;
+    box-shadow:0 2px 0 rgba(0,0,0,.5)}
+ /* Blockaufkleber: schwarze Flaeche, zwei Zeilen, sehr fett -- die FCK-NZS-Form. */
+ .stickers .blk{display:flex;flex-direction:column;line-height:.92;padding:.3rem .5rem;
+    background:#0d0d10;color:#f2f4f8;border:2px solid #f2f4f8;letter-spacing:.02em;
+    font-size:clamp(.85rem,2vw,1.35rem)}
+ .stickers .blk.red{background:#c0142b;border-color:#0d0d10;color:#fff}
+ .stickers .blk i{font-style:normal}
+ /* Klebeband-Streifen: Parole in einer Zeile auf Farbflaeche. */
+ .stickers .tape{display:block;padding:.28rem .6rem;font-size:clamp(.6rem,1.3vw,.9rem);
+    letter-spacing:.08em;color:#fff;background:#0d0d10}
+ .stickers .tape.red{background:#c0142b}
+ .stickers .tape.blue{background:#1b4fd8}
+ .stickers .tape.yel{background:#f2c400;color:#0d0d10}
+ /* Runder Button. */
+ .stickers .circ{display:flex;align-items:center;justify-content:center;text-align:center;
+    width:5.6rem;height:5.6rem;border-radius:50%;background:#0d0d10;color:#f2f4f8;
+    border:3px solid #f2f4f8;padding:.4rem;position:relative;overflow:hidden}
+ .stickers .circ.red{background:#c0142b;border-color:#0d0d10}
+ .stickers .circ span{font-size:.5rem;line-height:1.15;letter-spacing:.04em}
+ /* Antifaschistische Aktion: zwei gegeneinander gekippte Fahnen im Kreis. */
+ .stickers .circ.aa{background:#f2f4f8;border-color:#0d0d10}
+ .stickers .circ.aa span{color:#0d0d10;position:relative;z-index:2;
+    align-self:flex-end;font-size:.42rem}
+ .stickers .circ.aa u{position:absolute;width:1.5rem;height:2.9rem;top:.45rem;
+    display:block;transform:skewX(-16deg)}
+ .stickers .circ.aa .f1{background:#0d0d10;left:1.1rem}
+ .stickers .circ.aa .f2{background:#c0142b;left:2.6rem}
+ @media(max-width:34rem){ .stickers{opacity:.13}
+   .stickers .circ{width:4.2rem;height:4.2rem} }
+ /* Podium */
+ .podium{display:grid;gap:.7rem;grid-template-columns:1fr}
+ .pod{position:relative;border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .pod .rank{position:absolute;top:.5rem;right:.7rem;font-size:2.4rem;font-weight:800;
+             line-height:1;opacity:.18}
+ .pod .who{font-size:.95rem;font-weight:700;letter-spacing:.05em;color:var(--cy)}
+ .pod .score{font-size:1.25rem;font-weight:800;margin:.15rem 0 .45rem;letter-spacing:.04em}
+ .pod .cfg{color:var(--dim);font-size:.72rem;margin:.5rem 0 .6rem;word-break:break-word}
+ .pod .acts{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+ .pod .acts a{padding:.28rem .6rem;border:1px solid var(--line);border-radius:2px;
+    text-decoration:none;color:var(--fg);font-size:.75rem;background:var(--panel)}
+ .pod .acts a:hover{border-color:var(--cy);color:var(--cy)}
+ .pod .acts .rd{color:#4d566b;font-size:.72rem;margin-left:auto}
+ .pod .shared{color:var(--amber);font-size:.7rem;font-weight:600;letter-spacing:.06em}
+ .pod.p1{border-color:var(--neon);box-shadow:0 0 0 1px rgba(0,255,156,.18),0 0 26px rgba(0,255,156,.10)}
+ .pod.p1 .score,.pod.p1 .rank{color:var(--neon)}
+ .pod.p2{border-color:var(--cy)} .pod.p2 .score,.pod.p2 .rank{color:var(--cy)}
+ .pod.p3{border-color:var(--amber)} .pod.p3 .score,.pod.p3 .rank{color:var(--amber)}
+ @media(min-width:52rem){ .podium{grid-template-columns:repeat(3,1fr)} }
+ @media(min-width:48rem){ .chips{grid-template-columns:repeat(auto-fill,minmax(12.5rem,1fr))} }
+ @media(prefers-reduced-motion:no-preference){ a.chip,a.pl,nav a{transition:.12s ease} }
+ /* v3: event strip, throughput table, title wall. The strip container is named
+    `.evstrip`, not `.strip` -- `.strip` above is already the round-badge dot row
+    (inline-flex); reusing the name here would have bled `position:relative;height:14px`
+    into that unrelated element. */
+ .evstrip{position:relative;height:14px;background:#222;margin:4px 0}
+ .ev{position:absolute;top:0;width:6px;height:14px}
+ .ev.compaction{background:#ffd400}
+ .ev.http{background:#e0202f;color:#fff;font-size:9px;width:auto;padding:0 2px}
+ .ev.exit{background:#fff;color:#000;font-size:9px;width:auto}
+ /* erstes Schreiben einer Datei (Spec 6, Quelle Runner) -- gruen, schmal, damit es sich von
+    den Proxy-Markern unterscheidet, die aus einer anderen Uhr stammen */
+ .ev.write{background:#3ddc84;width:3px}
+ .tp tr.warn td{background:#3a2f00}
+ .titlewall{display:flex;flex-wrap:wrap;gap:8px}
+ .titlewall img{width:160px}
+ .cap-noop{opacity:.4}
+ .shots{display:flex;gap:4px;margin:.3rem 0}
+ .shots img{border-radius:2px}
+</style>
+<style>
+ .rep{max-width:56rem}
+ .rep h1{font-size:1.6rem;margin:1.4rem 0 .6rem;color:var(--neon)}
+ .rep h2{font-size:1.25rem;margin:2.2rem 0 .6rem;padding-top:1.2rem;
+          border-top:1px solid var(--line)}
+ .rep h3{font-size:1.05rem;margin:1.6rem 0 .5rem;color:#cbd3e6}
+ .rep p,.rep li{line-height:1.65;max-width:46rem}
+ .rep table{border-collapse:collapse;margin:1rem 0;font-size:.86rem;
+             display:block;overflow-x:auto;max-width:100%}
+ .rep th,.rep td{border:1px solid var(--line);padding:.3rem .55rem;text-align:left;
+                  white-space:nowrap}
+ .rep th{background:#161b26;color:#9aa5bd;font-weight:600}
+ .rep tr:nth-child(even) td{background:#12161f}
+ .rep code{background:#161b26;padding:.1rem .3rem;border-radius:2px;font-size:.85em}
+ .rep pre.rawmd{white-space:pre-wrap;font-size:.82rem;line-height:1.5}
+ .rep hr{border:0;border-top:1px solid var(--line);margin:2rem 0}
+ .rep blockquote{border-left:2px solid var(--neon);margin:1rem 0;padding:.2rem 0 .2rem 1rem;
+                  color:#9aa5bd}
+ .rep a{color:var(--neon)}
+</style>
+<header><div class="wrap">
+<h1 id="top"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" class="logo"><circle cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" stroke-width="2"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="square" fill="none"><g transform="translate(-3.2,-3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g transform="translate(3.2,3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g></g></svg><span>Bericht</span></h1>
+<p class="lead">Die Auswertung der v3-Kampagne &mdash; was die Agenten taugen und welche
+Konfiguration das lokale Modell tr&auml;gt. Gerendert aus
+<code>benchmarks/antifa_survivors_v3/BERICHT.md</code>.</p>
+<div class="tabs"><a class="tab" href="index.html">BUILDS</a><a class="tab on" href="bericht.html">BERICHT</a><a class="tab" href="analytics.html">TRACES &amp; ANALYTICS</a><a class="tab" href="archiv.html">&Auml;LTERE L&Auml;UFE</a></div>
+</div></header>
+<div class="wrap"><article class="rep">
+<h1>Antifa Survivors v3 — Bericht</h1>
+<p><strong>Stand:</strong> 2026-09-11 · <strong>Spiele und Auswertung:</strong> &lt;./&gt;
+· <strong>Spezifikation:</strong> <code>docs/superpowers/specs/2026-09-09-antifa-survivors-v3-design.md</code>
+· <strong>Rohdaten:</strong> <code>benchmarks/antifa_survivors_v3/runs/</code></p>
+<hr />
+<h2>1. Kurzfassung</h2>
+<p>v3 sollte zwei Fragen trennen, die v2 vermischt hat: <em>Was taugen die Agenten?</em> und
+<em>Welche Harness-Konfiguration trägt ein lokales Modell?</em> Beide sind beantwortet.</p>
+<p><strong>Was die Agenten taugen.</strong> Über sieben Runden hat keine der acht Claude-Zeilen die
+Spezifikation vollständig umgesetzt. Der beste Wert der Kampagne sind <strong>20 von 24
+Fähigkeitspunkten</strong>, erreicht von Claude Sonnet 5 in Hermes in Runde 6 — und, aus dem
+Stand gleichauf, von Qwen3.8-27B in der Konfiguration <code>rec3</code> in Runde 3. Die Harness
+entscheidet dabei mehr als das Modell: Sonnet 5 und Opus 5 holen in Hermes sechs bis acht
+Punkte mehr als in Claude Code, bei identischem Modell und identischer Aufgabe.</p>
+<p><strong>Welche Konfiguration Qwen trägt.</strong> Keine der vier getesteten Konfigurationen bringt
+Qwen über sieben Runden. Der Grund ist nicht das Modell, sondern eine Größenrelation:
+das Artefakt wächst schneller als das Fenster. Ab etwa 100 kB Build passt <em>Lesen und
+Zurückschreiben</em> nicht mehr in ein 65.536er Fenster, und die Runde stirbt an der
+Kompaktierung, nicht an der Aufgabe. Die beste Konfiguration (<code>rec3</code>) verschiebt diese
+Grenze deutlich und erreicht dabei den besten Qwen-Wert der Kampagne; sie hebt sie nicht
+auf.</p>
+<p><strong>Was wir dabei über uns selbst gelernt haben.</strong> Zwei Dinge. Erstens: Die von mir vorab
+<em>empfohlene</em> Konfiguration war die mit Abstand schlechteste (§4.2). Zweitens: Die
+schwächste Zeile der Kampagne ist zu einem großen Teil ein Messfehler — das Spiel läuft,
+nur der Startknopf des Graders greift nicht (§3.2b).</p>
+<hr />
+<h2>2. Was gemessen wurde</h2>
+<p>Sieben Runden, jede ein Folgeauftrag an dieselbe Agentensitzung — kein Phasenplan,
+sondern so, wie man wirklich promptet. Der Agent bekommt die Spezifikation und den
+Hinweis, wo die Dateien liegen; die Datei bleibt auf der Platte und wird <strong>nicht</strong> in den
+Prompt geklebt. Das war der zentrale Defekt von v2 und ist in v3 behoben.</p>
+<p>Bewertet wird zweifach:</p>
+<table>
+<thead>
+<tr>
+<th>Maß</th>
+<th>Bereich</th>
+<th>Bedeutung</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Spielbarkeits-Gate</td>
+<td>0–5</td>
+<td>Lädt, zeigt Titelbild, startet per Taste <strong>und</strong> per Berührung, reagiert auf Eingabe, läuft flüssig</td>
+</tr>
+<tr>
+<td>Fähigkeits-Checkliste</td>
+<td>0–24</td>
+<td>Die Inhalte der Spezifikation: Gegner, Waffen, Passive, Evolutionen, Bosse, Musik, Sieg</td>
+</tr>
+</tbody>
+</table>
+<p>Jeder Build wird <strong>dreimal</strong> bewertet, gewertet wird der Median je Check; die Spannweite
+<code>[min, max]</code> steht bei jedem Ergebnis. Die Checkliste bekommt der Agent nie zu sehen — er
+bekommt die Spezifikation, aus der sie abgeleitet ist.</p>
+<p>Zwischen Agent und Modellendpunkt hängt in jeder Zeile ein eigener Trace-Proxy. Er zählt
+mit, was sonst niemand sieht: Prompt- und Cache-Token je Aufruf, Zeit bis zum ersten
+Token, Token pro Sekunde, Anteil der Werkzeugergebnisse am Prompt.</p>
+<hr />
+<h2>3. Ergebnis A — was die Agenten taugen</h2>
+<h3>3.1 Endstand</h3>
+<p>Acht Zeilen: vier Claude-Modelle × zwei Harnesses. Alle sieben Runden vollständig, alle
+bewertet. <code>best</code> ist der beste Rundenwert, <code>r7</code> der Stand am Ende.</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th>Gate</th>
+<th>best</th>
+<th>r7</th>
+<th>Verlauf der Fähigkeitspunkte</th>
+<th>Build r7</th>
+<th>aktive Zeit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hermes · Sonnet 5</td>
+<td>5</td>
+<td><strong>20</strong></td>
+<td>18</td>
+<td>7 → 12 → 11 → 14 → 15 → <strong>20</strong> → 18</td>
+<td>130 kB</td>
+<td>1,7 h</td>
+</tr>
+<tr>
+<td>Claude Code · Fable 5.1</td>
+<td>5</td>
+<td><strong>18</strong></td>
+<td>18</td>
+<td>9 → 10 → 10 → 13 → 14 → 14 → <strong>18</strong></td>
+<td>165 kB</td>
+<td>2,7 h</td>
+</tr>
+<tr>
+<td>Hermes · Opus 5</td>
+<td>5</td>
+<td><strong>18</strong></td>
+<td>16</td>
+<td>9 → 10 → 10 → 13 → 14 → <strong>18</strong> → 16</td>
+<td>373 kB</td>
+<td>7,0 h</td>
+</tr>
+<tr>
+<td>Hermes · Fable 5.1</td>
+<td>5</td>
+<td><strong>17</strong></td>
+<td>17</td>
+<td>8 → 9 → 9 → 9 → 13 → <strong>17</strong> → 17</td>
+<td>176 kB</td>
+<td>2,9 h</td>
+</tr>
+<tr>
+<td>Claude Code · Opus 5</td>
+<td>5</td>
+<td>12</td>
+<td>12</td>
+<td>9 → 10 → 10 → 11 → <strong>12</strong> → 12 → 12</td>
+<td>316 kB</td>
+<td>6,7 h</td>
+</tr>
+<tr>
+<td>Claude Code · Sonnet 5</td>
+<td>5</td>
+<td>12</td>
+<td>12</td>
+<td>7 → 10 → 10 → 10 → <strong>12</strong> → 11 → 12</td>
+<td>134 kB</td>
+<td>3,8 h</td>
+</tr>
+<tr>
+<td>Claude Code · Haiku 4.5</td>
+<td>4</td>
+<td>11</td>
+<td>11</td>
+<td>6 → 8 → 8 → 10 → 9 → 9 → <strong>11</strong></td>
+<td>118 kB</td>
+<td>0,3 h</td>
+</tr>
+<tr>
+<td>Hermes · Haiku 4.5¹</td>
+<td>0</td>
+<td>4</td>
+<td>0</td>
+<td>4 → 4 → 4 → 4 → 4 → 0 → 0</td>
+<td>59 kB</td>
+<td>0,4 h</td>
+</tr>
+</tbody>
+</table>
+<p><em>Aktive Zeit</em> ist die Summe der Modellaufrufe je Zeile, um Pausen bereinigt (Lücken über
+15 Minuten herausgerechnet). Sie enthält keine Bewertungszeit.</p>
+<p>¹ Diese Zeile misst überwiegend einen Ausfall des Messhakens, nicht die Bauqualität —
+siehe §3.2b.</p>
+<h3>3.2 Die Harness entscheidet mehr als das Modell</h3>
+<p>Derselbe Modellname, zwei Harnesses — und der Abstand hat kein Vorzeichen:</p>
+<table>
+<thead>
+<tr>
+<th>Modell</th>
+<th>Hermes best</th>
+<th>Claude Code best</th>
+<th>Differenz</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sonnet 5</td>
+<td>20</td>
+<td>12</td>
+<td><strong>+8 für Hermes</strong></td>
+</tr>
+<tr>
+<td>Opus 5</td>
+<td>18</td>
+<td>12</td>
+<td><strong>+6 für Hermes</strong></td>
+</tr>
+<tr>
+<td>Fable 5.1</td>
+<td>17</td>
+<td>18</td>
+<td>−1</td>
+</tr>
+<tr>
+<td>Haiku 4.5</td>
+<td>4</td>
+<td>11</td>
+<td>−7 für Hermes¹</td>
+</tr>
+</tbody>
+</table>
+<p>Das ist das wichtigste Einzelergebnis von v3: <strong>wer zwei Modelle vergleichen will, muss
+die Harness festhalten, sonst misst er die Harness.</strong> Bei Sonnet und Opus holt Hermes
+sechs bis acht Punkte heraus, und dieser Abstand ist über alle sieben Runden stabil.</p>
+<p>¹ Der Haiku-Wert ist als Modellaussage <strong>nicht belastbar</strong>. Die 4 Punkte entstehen
+überwiegend daraus, dass der Startbefehl des Graders in diesem Build nicht greift,
+nicht daraus, dass das Spiel nicht liefe. §3.2b stellt es nach.</p>
+<h3>3.2b Der Haiku-Einbruch: zwei getrennte Ursachen, beide nachgestellt</h3>
+<p>Die Zeile Hermes · Haiku 4.5 bleibt fünf Runden auf Gate 1 und 4 Punkten und fällt dann
+auf 0. Das sieht nach einem Modell aus, das nichts zustande bringt. Es ist etwas
+anderes. Ich habe beide Builds im selben Browser nachgestellt, den auch der Grader
+benutzt.</p>
+<p><strong>Runden 1–5: Das Spiel läuft. Der Messhaken fehlt.</strong> Lädt man <code>r5</code> und drückt die
+Leertaste, startet das Spiel, der Bildschirm ändert sich in jedem Einzelbild, nach acht
+Sekunden stehen drei Abschüsse auf der Uhr. Was fehlt, ist <code>?autoplay=1</code> — und zwar
+durch eine Ringabhängigkeit im Build:</p>
+<pre><code>// in start_run(), also erst NACH dem Start:
+state.autoplay = get_param(&quot;autoplay&quot;) === &quot;1&quot;;
+
+// in der Spielschleife, Bedingung für den Start:
+if (state.autoplay &amp;&amp; state.title_elapsed &gt; TITLE_SCREEN_DT) start_run();
+</code></pre>
+<p>Das Merkmal <code>autoplay</code> wird erst gesetzt, wenn der Lauf beginnt — und der Lauf beginnt
+nur, wenn das Merkmal gesetzt ist. Gemessen mit <code>?autoplay=1</code>: <code>state.autoplay</code> bleibt
+<code>false</code>, <code>mode</code> bleibt <code>&quot;title&quot;</code>, die verstrichene Spielzeit bleibt bei 0, und sechs
+Bildschirmfotos über neun Sekunden sind byteidentisch. Der Grader protokolliert
+wahrheitsgemäß <em>„does not animate&quot;</em>.</p>
+<p>Fünf Runden, 20 von 24 Punkten, an einer einzigen fehlenden Zuweisung. Die Spezifikation
+verlangt den Haken, der Agent hat ihn nicht umgesetzt — das ist sein Fehler. Aber die
+gemessene Zahl beschreibt nicht die Bauqualität, sondern den Ausfall eines einzigen
+Messhakens. <strong>Das ist ein Defekt des Messaufbaus, nicht nur des Builds</strong> (§8, Punkt 1).</p>
+<p>Die Gegenprobe gehört dazu: Genau eine weitere Zeile hat über die ganze Kampagne
+„animiert nicht&quot; bekommen — Qwen · rec in Runde 1 —, und dort liegt es <strong>nicht</strong> am
+Haken. Unter <code>?autoplay=1</code> schaltet dieser Build ordentlich auf <code>running</code> und die
+Spielzeit läuft; er zeichnet nur nichts. Der Ausfall trifft also eine Zeile, nicht die
+Messung insgesamt. Alle übrigen Runden erreichen Gate 5, was ohne funktionierenden
+Haken gar nicht möglich wäre.</p>
+<p><strong>Runden 6–7: ein echter Absturz beim Laden.</strong> In Runde 6 schreibt der Agent die Datei
+vollständig neu und sie schrumpft dabei von 63 auf 55 kB. Im Browser:</p>
+<pre><code>TypeError: can't access property &quot;length&quot;, state.enemies is undefined
+@ game.js:375
+</code></pre>
+<p>Das Skript stirbt beim Laden, <code>window.__state</code> entsteht nie, die Leinwand bleibt auf
+ihrer Vorgabegröße von 300×150. Gate 0, 0 Punkte, und Runde 7 erbt den Schaden.</p>
+<p>Die eigene Schlussmeldung des Agenten zu ebendieser Runde 6 lautet:</p>
+<blockquote>
+<p><strong>Verified:</strong> ✓ Syntax | ✓ All features | ✓ Boss mechanics | ✓ Stage progression |
+✓ Victory/death endings | ✓ HTTP serving | ✓ No regressions | ✓ Ready for grading</p>
+</blockquote>
+<p>Die Syntaxprüfung stimmt sogar — <code>node --check</code> geht durch. Der Build stirbt zur
+Laufzeit, und der Agent hat ihn nie geladen. <strong>Selbstberichtete Verifikation ist in
+diesem Datensatz wertlos</strong>; das gilt nicht nur für Haiku, sondern ist hier nur am
+deutlichsten zu sehen.</p>
+<p>Was von der ursprünglichen Lesart übrig bleibt: Dieselbe Modellversion kommt in Claude
+Code auf 11 Punkte und stürzt dort nicht ab. Der Unterschied ist plausibel die
+Bearbeitungsart — Claude Code ersetzt Zeichenketten, Hermes ließ hier eine
+Ganzdatei-Neuschrift zu, und genau diese Neuschrift hat die Zustandsinitialisierung
+verloren.</p>
+<h3>3.3 Wo alle scheitern</h3>
+<p>Die Checkliste über die jeweils beste Runde jeder Zeile. <code>X</code> bestanden, <code>.</code> nicht.</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th style="text-align:center">ccFab</th>
+<th style="text-align:center">ccHai</th>
+<th style="text-align:center">ccOpu</th>
+<th style="text-align:center">ccSon</th>
+<th style="text-align:center">hFab</th>
+<th style="text-align:center">hHai</th>
+<th style="text-align:center">hOpu</th>
+<th style="text-align:center">hSon</th>
+<th style="text-align:center">qRec3</th>
+<th style="text-align:center">qStk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>state_contract</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>title_screen</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>manual_control</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>keyboard_input</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>touch_input</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>kills</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>survives_window</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>music_playing</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>enemies</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>level_up</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>weapons_4</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td><strong>weapons_8</strong></td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center"><strong>X</strong></td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td><strong>weapons_12</strong></td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>passive_1</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>passives_6</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td>evolution_1</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td><strong>evolutions_5</strong></td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>bystanders</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>nipster_hidden</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>nipster_revealed</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>boss_spawned</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>boss_defeated</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>stage_2</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+<tr>
+<td>victory</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">.</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">.</td>
+</tr>
+</tbody>
+</table>
+<p>Drei Beobachtungen:</p>
+<ul>
+<li><strong>Die Basis sitzt überall.</strong> Manuelle Steuerung, Tastatur und Berührung bestehen
+in <em>jeder</em> Zeile, auch in der abgestürzten. Das war in v2 nicht so — dort hat der
+Grader Pointer-Event-Builds fälschlich für tot erklärt. Der Defekt ist behoben, und
+das Ergebnis zeigt es.</li>
+<li><strong>Der Inhalt bleibt liegen.</strong> <code>weapons_12</code> schafft niemand, <code>evolutions_5</code> niemand,
+<code>evolution_1</code> nur zwei Zeilen. Die Agenten bauen ein funktionierendes Spiel und
+füllen es nicht. Zwölf Waffen sind Fleißarbeit, und Fleißarbeit über sieben Runden
+ist das, was hier fehlt — nicht Können.</li>
+<li><strong><code>weapons_8</code> schafft genau eine Zeile, und es ist Qwen.</strong> Das lokale Modell in der
+<code>rec3</code>-Konfiguration hat in Runde 3 mehr Inhalt eingebaut als jede Claude-Zeile.</li>
+</ul>
+<h3>3.4 Große Builds sind kein Vorteil</h3>
+<p>Opus 5 schreibt in beiden Harnesses mit Abstand die größten Builds (316 kB und 373 kB)
+und braucht dafür die meiste Zeit (6,7 h und 7,0 h). Sonnet 5 in Hermes kommt mit
+130 kB in 1,7 Stunden auf zwei Punkte mehr.</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th style="text-align:right">Build r7</th>
+<th style="text-align:right">aktive Zeit</th>
+<th style="text-align:right">best</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hermes · Opus 5</td>
+<td style="text-align:right">373 kB</td>
+<td style="text-align:right">7,0 h</td>
+<td style="text-align:right">18</td>
+</tr>
+<tr>
+<td>Claude Code · Opus 5</td>
+<td style="text-align:right">316 kB</td>
+<td style="text-align:right">6,7 h</td>
+<td style="text-align:right">12</td>
+</tr>
+<tr>
+<td>Hermes · Sonnet 5</td>
+<td style="text-align:right">130 kB</td>
+<td style="text-align:right">1,7 h</td>
+<td style="text-align:right">20</td>
+</tr>
+</tbody>
+</table>
+<p>Die Kennzahl „Zeilen Code&quot; misst hier nichts Gutes.</p>
+<hr />
+<h2>4. Ergebnis B — welche Konfiguration Qwen trägt</h2>
+<h3>4.1 Die vier Konfigurationen</h3>
+<p>Alle auf demselben lokalen Qwen3.8-27B, Fenster 65.536 Token.</p>
+<table>
+<thead>
+<tr>
+<th>Konfiguration</th>
+<th>Knöpfe</th>
+<th style="text-align:right">Runden</th>
+<th style="text-align:center">Gate</th>
+<th>Fähigkeitspunkte</th>
+<th style="text-align:right">beste Runde</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>rec3</strong></td>
+<td>Schwelle 49.000, <code>protect_last_n</code> 6, <code>target_ratio</code> 0,1, Hauptmodell <code>reasoning_effort low</code>, <strong>Kompaktierung <code>reasoning_effort none</code></strong></td>
+<td style="text-align:right">4</td>
+<td style="text-align:center">5</td>
+<td>12 · 12 · <strong>20</strong> · 20 (No-op)</td>
+<td style="text-align:right"><strong>20</strong></td>
+</tr>
+<tr>
+<td><strong>stock</strong></td>
+<td>unverändert, Hermes-Standard</td>
+<td style="text-align:right">5</td>
+<td style="text-align:center">5</td>
+<td>8 · 8 · 9 · 9 (No-op) · 10</td>
+<td style="text-align:right">10</td>
+</tr>
+<tr>
+<td><strong>rec2</strong></td>
+<td>Schwelle 49.000, <code>protect_last_n</code> 6, <code>target_ratio</code> 0,1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:center">5</td>
+<td>8</td>
+<td style="text-align:right">8</td>
+</tr>
+<tr>
+<td><strong>rec</strong> (meine Empfehlung)</td>
+<td>Schwelle 40.000, <code>max_tokens</code> 16.384, <code>effort medium</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:center">1</td>
+<td>3</td>
+<td style="text-align:right">3</td>
+</tr>
+</tbody>
+</table>
+<h3>4.2 Meine Empfehlung war falsch</h3>
+<p>Die Konfiguration, die ich vor der Kampagne als „empfohlen&quot; gesetzt habe, ist die
+schlechteste gemessene. Die Zahlen:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align:right">rec (empfohlen)</th>
+<th style="text-align:right">stock (unverändert)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kompaktierungen in Runde 1</td>
+<td style="text-align:right"><strong>57</strong></td>
+<td style="text-align:right">8</td>
+</tr>
+<tr>
+<td>Dauer Runde 1</td>
+<td style="text-align:right">179 min (Timeout)</td>
+<td style="text-align:right">66 min (sauber)</td>
+</tr>
+<tr>
+<td>Ergebnis Runde 1</td>
+<td style="text-align:right">Gate 1, 3/24</td>
+<td style="text-align:right">Gate 5, 8/24</td>
+</tr>
+</tbody>
+</table>
+<p>Die zu niedrig gesetzte Schwelle (40.000 bei 65.536 Fenster) löst eine
+Kompaktierungsschleife aus: Der Prompt pendelt zwischen 38–39k und 11–12k, jede zweite
+Anfrage <em>ist</em> die Kompaktierung, deren Zusammenfassung allein rund 11k Ausgabetoken
+kostet, und der geschützte Schwanz füllt den Prompt sofort wieder auf. In drei Stunden
+299 Modellaufrufe und rund 800.000 erzeugte Token — für ein Ergebnis, das unter dem
+unveränderten Standard liegt.</p>
+<p><strong>Lehre:</strong> Eine Kompaktierungsschwelle unter etwa 70 % des Fensters ist kein
+Sicherheitspuffer, sondern ein Rückkopplungsmechanismus.</p>
+<h3>4.3 Warum die Runden sterben</h3>
+<p>Nicht am Modell. An einer Größenrelation, die man ausrechnen kann:</p>
+<table>
+<thead>
+<tr>
+<th>Posten</th>
+<th style="text-align:right">Token</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build auf der Platte (101 kB)</td>
+<td style="text-align:right">~28.000</td>
+</tr>
+<tr>
+<td>Spezifikation + Rundenauftrag + Systemprompt</td>
+<td style="text-align:right">~15.000</td>
+</tr>
+<tr>
+<td><strong>Summe für einmal Lesen</strong></td>
+<td style="text-align:right"><strong>~43.000</strong></td>
+</tr>
+<tr>
+<td>Kompaktierungsschwelle bei 65.536er Fenster</td>
+<td style="text-align:right">49.152</td>
+</tr>
+</tbody>
+</table>
+<p>Einmal Lesen belegt 88 % der Schwelle. Danach das Ergebnis zurückschreiben überschreitet
+sie zwangsläufig, Hermes kompaktiert, und weil der geschützte Schwanz die eben gelesene
+Datei enthält, bringt die Kompaktierung nichts. Nach drei Versuchen bricht die Harness
+ab: <em>„Context length exceeded: max compression attempts (3) reached.&quot;</em></p>
+<p>Das ist in <strong>allen vier</strong> Konfigurationen in Runde 2 passiert. Der gemessene
+Prompt-Höchststand bestätigt es: rec 55.000, rec2 62.114, rec3 60.931, stock 64.333 —
+alle drücken gegen die Wand des 65.536er Fensters.</p>
+<p>Werkzeugergebnisse machen 16–35 % des Prompts aus; die Argumente der Werkzeugaufrufe
+(Ganzdatei-Schreibvorgänge) kommen oben drauf. Claude Code umgeht das strukturell: es
+ersetzt Zeichenketten statt ganzer Dateien und hält von großen Dateien nur eine 2-kB-
+Vorschau im Kontext. Das ist kein Modellvorteil, das ist ein Harness-Entwurf.</p>
+<h3>4.4 Was <code>rec3</code> besser macht</h3>
+<p><code>rec3</code> dreht an einem Knopf, den sonst niemand anfasst: Die <strong>Kompaktierung selbst</strong>
+läuft mit <code>reasoning_effort: none</code>, geliefert über <code>custom_providers[].extra_body. chat_template_kwargs</code> — der einzige Weg, auf dem Hermes solche Felder überhaupt
+durchreicht. Gemessene Wirkung:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align:right">stock</th>
+<th style="text-align:right">rec3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Größe einer Kompaktierungs-Zusammenfassung</td>
+<td style="text-align:right">18.000–25.000 Token</td>
+<td style="text-align:right"><strong>~9.800 Token</strong></td>
+</tr>
+<tr>
+<td>Reasoning-Anteil der Zusammenfassung</td>
+<td style="text-align:right">~0,80</td>
+<td style="text-align:right"><strong>0,20</strong></td>
+</tr>
+<tr>
+<td>Beste Fähigkeitspunkte</td>
+<td style="text-align:right">10</td>
+<td style="text-align:right"><strong>20</strong></td>
+</tr>
+<tr>
+<td>Build in der besten Runde</td>
+<td style="text-align:right">121 kB</td>
+<td style="text-align:right">109 kB</td>
+</tr>
+</tbody>
+</table>
+<p>Eine Zusammenfassung, die halb so groß ist, lässt doppelt so viel Arbeitsfläche übrig.
+Runde 3 lief damit 168 Minuten sauber durch und landete bei 20/24 — gleichauf mit der
+besten Claude-Zeile der Kampagne.</p>
+<p><strong>Eine Einschränkung, die dazugehört:</strong> Dieser Durchbruch kam in Runde 3, also <em>nach</em>
+dem Abbruch in Runde 2. Unter der Regel „wenn eine Runde abbricht, ist gelaufen&quot;, die
+jetzt gilt, wäre er nie gemessen worden. Die Regel macht die Kampagne planbar und
+kostet Erkenntnis; beides ist wahr und beides gehört in den Bericht.</p>
+<hr />
+<h2>5. Messgrenzen — was dieser Bericht <em>nicht</em> sagt</h2>
+<p>Dieser Abschnitt ist nicht Pflichtprogramm. Er enthält die Punkte, an denen jemand die
+Zahlen sonst überdehnen würde.</p>
+<h3>5.1 Reasoning-Anteil ist zwischen Hermes und Claude Code nicht vergleichbar</h3>
+<p>Die Claude-Code-Zeilen stehen in den Rohdaten bei <strong>0 % Reasoning</strong>. Das ist ein
+Anzeigeeffekt, kein Verhaltensunterschied, und der Proxy beweist es: Claude Code fordert</p>
+<pre><code>thinking: {&quot;type&quot;: &quot;adaptive&quot;, &quot;display&quot;: &quot;omitted&quot;}
+</code></pre>
+<p>Hermes dagegen</p>
+<pre><code>thinking: {&quot;type&quot;: &quot;adaptive&quot;, &quot;display&quot;: &quot;summarized&quot;}
+</code></pre>
+<p>Bei <code>omitted</code> liefert die Programmierschnittstelle überhaupt keine Denkblöcke aus — der
+Proxy kann nichts zählen, was nie über die Leitung geht. Die Token werden trotzdem
+erzeugt und berechnet. <strong>Aus diesem Datensatz lässt sich nicht ableiten, dass Claude
+Code weniger nachdenkt.</strong> Die Reasoning-Spalte ist nur innerhalb derselben Anzeigeart
+vergleichbar.</p>
+<h3>5.2 Werkzeugargumente werden nicht als Zeichen gezählt</h3>
+<p>Der Proxy zählt bei Antworten Text- und Denkzeichen, aber die Argumente von
+Werkzeugaufrufen nur als Anzahl, nicht als Umfang. Bei den Claude-Zeilen stehen deshalb
+0,08–0,55 Zeichen je Ausgabetoken zu Buche, bei den Qwen-Zeilen rund 3,0. Der
+Unterschied ist überwiegend Buchhaltung, nicht Verhalten: Bei Claude steckt der
+Dateiinhalt in Werkzeugargumenten, bei Qwen im sichtbaren Text. Die Token-Summen stimmen
+in beiden Fällen, die Zeichen-Kennzahlen nicht.</p>
+<h3>5.3 Jede Zeile ist ein einzelner Lauf</h3>
+<p>Ein Lauf je Zeile. Jede Aussage über einen Abstand von ein oder zwei Punkten zwischen
+zwei Zeilen ist eine Anekdote. Die Abstände, die dieser Bericht als Befund führt
+(Harness-Effekt von 6–8 Punkten, der Haiku-Einbruch über sieben Runden, <code>rec</code> gegen
+<code>stock</code>), liegen deutlich darüber und sind im Verlauf stabil.</p>
+<h3>5.4 Die Streuung der Bewertung sitzt genau dort, wo es weh tut</h3>
+<p>Die drei Bewertungen je Build stimmen in 59 % der Runden exakt überein, im Median ist
+die Spannweite 0, im Mittel 0,76 Punkte. Das ist deutlich besser als die ±3 aus v2.</p>
+<p>Aber die Ausreißer verteilen sich nicht zufällig — sie sitzen bei den besten Runden:</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th style="text-align:right">Runde</th>
+<th style="text-align:right">Median</th>
+<th>Spannweite</th>
+<th style="text-align:right">Breite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hermes · Sonnet 5</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">18</td>
+<td>[13, 19]</td>
+<td style="text-align:right">6</td>
+</tr>
+<tr>
+<td>Hermes · Fable 5.1</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">17</td>
+<td>[12, 18]</td>
+<td style="text-align:right">6</td>
+</tr>
+<tr>
+<td>Hermes · Fable 5.1</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">17</td>
+<td>[13, 17]</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>Qwen · stock</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">9</td>
+<td>[3, 10]</td>
+<td style="text-align:right">7</td>
+</tr>
+</tbody>
+</table>
+<p>Der Grund ist strukturell: Die Spätspiel-Checks (<code>boss_spawned</code>, <code>boss_defeated</code>,
+<code>stage_2</code>, <code>victory</code>) sind nur erreichbar, wenn die <strong>buildeigene</strong> Autoplay-Figur lange
+genug überlebt, und das Bewertungsfenster wird je Durchgang aus [180, 300] Sekunden
+gezogen. Bei Hermes · Sonnet 5 Runde 7 liefen alle drei Bewertungen technisch sauber
+(Gate 5, 59,6–59,8 fps, keine Ablehnung) und kamen auf 19, 19 und 13 Punkte. Der
+Unterschied sind sechs Spätspiel-Checks, die in einem Durchgang nicht erreicht wurden.</p>
+<p>Bei Qwen · stock Runde 4 ist es etwas anderes: Eine der drei Bewertungen meldet Gate 1
+und 0,0 fps — der Build ist in diesem Durchgang gar nicht angelaufen. Der Median fängt
+es ab, aber die Ursache ist ungeklärt.</p>
+<p><strong>Folge für v4:</strong> Der in der Spezifikation vorgesehene Zeitraffer <code>__testHooks.speed</code>
+ist im Grader <strong>nicht implementiert</strong>. Er ist der naheliegende Hebel: Spätspiel-Checks
+sollten über einen vom Grader gesetzten Zeitraffer geprüft werden, nicht über Echtzeit
+plus Glück.</p>
+<h3>5.5 Nicht gewertete Runden</h3>
+<p>Diese Runden sind <strong>nicht als 0 gewertet</strong>, sondern ausgeschlossen und hier benannt:</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th>Runde</th>
+<th>Grund</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen · rec2</td>
+<td>2</td>
+<td>Kompaktierungsabbruch — auf Aarons Anweisung vom 2026-09-10 aus der Bewertung genommen</td>
+</tr>
+<tr>
+<td>Qwen · rec2</td>
+<td>3–7</td>
+<td>Kampagne abgebrochen</td>
+</tr>
+<tr>
+<td>Qwen · stock</td>
+<td>6–7</td>
+<td>auf Aarons Anweisung abgebrochen</td>
+</tr>
+<tr>
+<td>Qwen · rec3</td>
+<td>5–7</td>
+<td>Regel „wenn eine Runde abbricht, ist gelaufen&quot;</td>
+</tr>
+<tr>
+<td>Qwen · rec</td>
+<td>2–7</td>
+<td>Zeile nach Runde 1 beendet</td>
+</tr>
+</tbody>
+</table>
+<p>Zusätzlich sind zwei Runden <strong>No-ops</strong>: Qwen · stock r4 und Qwen · rec3 r4 sind
+byteidentisch zur Vorrunde — die Runde brach ab, bevor eine Datei angefasst wurde. Sie
+stehen mit dem Wert der Vorrunde in der Tabelle, tragen aber keine eigene Leistung.</p>
+<hr />
+<h2>6. Durchsatz</h2>
+<p>Median über alle Modellaufrufe der Zeile.</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th style="text-align:right">Aufrufe</th>
+<th style="text-align:right">Prompt-Token gesamt</th>
+<th style="text-align:right">Prompt max</th>
+<th style="text-align:right">tok/s</th>
+<th style="text-align:right">TTFT s</th>
+<th style="text-align:right">Cache-Treffer</th>
+<th style="text-align:right">Werkzeug-Anteil</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code · Haiku 4.5</td>
+<td style="text-align:right">180</td>
+<td style="text-align:right">20,1 M</td>
+<td style="text-align:right">196.255</td>
+<td style="text-align:right">189,3</td>
+<td style="text-align:right">1,55</td>
+<td style="text-align:right">98 %</td>
+<td style="text-align:right">17 %</td>
+</tr>
+<tr>
+<td>Hermes · Sonnet 5</td>
+<td style="text-align:right">417</td>
+<td style="text-align:right">109,5 M</td>
+<td style="text-align:right">499.929</td>
+<td style="text-align:right">139,6</td>
+<td style="text-align:right">1,21</td>
+<td style="text-align:right">99 %</td>
+<td style="text-align:right">48 %</td>
+</tr>
+<tr>
+<td>Hermes · Haiku 4.5</td>
+<td style="text-align:right">172</td>
+<td style="text-align:right">10,9 M</td>
+<td style="text-align:right">140.897</td>
+<td style="text-align:right">132,6</td>
+<td style="text-align:right">0,84</td>
+<td style="text-align:right">94 %</td>
+<td style="text-align:right">18 %</td>
+</tr>
+<tr>
+<td>Hermes · Fable 5.1</td>
+<td style="text-align:right">209</td>
+<td style="text-align:right">43,3 M</td>
+<td style="text-align:right">349.270</td>
+<td style="text-align:right">125,3</td>
+<td style="text-align:right">2,07</td>
+<td style="text-align:right">95 %</td>
+<td style="text-align:right">35 %</td>
+</tr>
+<tr>
+<td>Claude Code · Sonnet 5</td>
+<td style="text-align:right">636</td>
+<td style="text-align:right">72,6 M</td>
+<td style="text-align:right">168.860</td>
+<td style="text-align:right">121,2</td>
+<td style="text-align:right">0,98</td>
+<td style="text-align:right">98 %</td>
+<td style="text-align:right">32 %</td>
+</tr>
+<tr>
+<td>Qwen · stock</td>
+<td style="text-align:right">984</td>
+<td style="text-align:right">42,7 M</td>
+<td style="text-align:right">64.333</td>
+<td style="text-align:right">118,5</td>
+<td style="text-align:right">2,93</td>
+<td style="text-align:right">0 %</td>
+<td style="text-align:right">35 %</td>
+</tr>
+<tr>
+<td>Qwen · rec3</td>
+<td style="text-align:right">738</td>
+<td style="text-align:right">28,3 M</td>
+<td style="text-align:right">60.931</td>
+<td style="text-align:right">116,7</td>
+<td style="text-align:right">2,59</td>
+<td style="text-align:right">0 %</td>
+<td style="text-align:right">27 %</td>
+</tr>
+<tr>
+<td>Claude Code · Opus 5</td>
+<td style="text-align:right">1331</td>
+<td style="text-align:right">152,0 M</td>
+<td style="text-align:right">169.089</td>
+<td style="text-align:right">111,8</td>
+<td style="text-align:right">1,11</td>
+<td style="text-align:right">99 %</td>
+<td style="text-align:right">50 %</td>
+</tr>
+<tr>
+<td>Hermes · Opus 5</td>
+<td style="text-align:right">676</td>
+<td style="text-align:right">171,6 M</td>
+<td style="text-align:right">500.491</td>
+<td style="text-align:right">104,7</td>
+<td style="text-align:right">1,30</td>
+<td style="text-align:right">96 %</td>
+<td style="text-align:right">42 %</td>
+</tr>
+<tr>
+<td>Claude Code · Fable 5.1</td>
+<td style="text-align:right">88</td>
+<td style="text-align:right">20,1 M</td>
+<td style="text-align:right">391.639</td>
+<td style="text-align:right">85,8</td>
+<td style="text-align:right">2,11</td>
+<td style="text-align:right">96 %</td>
+<td style="text-align:right">72 %</td>
+</tr>
+</tbody>
+</table>
+<p>Drei Dinge sind daran bemerkenswert:</p>
+<ul>
+<li><strong>Das lokale Modell ist nicht langsam.</strong> Qwen liefert 117–119 tok/s und liegt damit
+mitten im Feld, vor beiden Opus-Zeilen. Was ihm fehlt, ist Fenster, nicht Tempo.</li>
+<li><strong>Cache-Treffer 94–99 % bei allen Remote-Zeilen, 0 % bei Qwen.</strong> Der lokale Aufbau
+hat kein Prompt-Caching. Bei einem Prompt, der dauerhaft bei 45–48k Token liegt, ist
+das der zweite große Hebel neben dem Fenster — und er ist bisher unangetastet.</li>
+<li><strong>Die Prompt-Höchststände der Hermes-Claude-Zeilen liegen bei 500.000 Token.</strong> Hermes
+lässt den Kontext laufen, solange der Anbieter mitmacht. Genau das kann Qwen nicht,
+und genau daran stirbt er.</li>
+</ul>
+<hr />
+<h2>7. Offene Zeile: die Serving-Achse</h2>
+<p>Die Diagnose aus Abschnitt 4.3 lautet „das Fenster ist zu klein&quot;. Die Gegenprobe dazu
+läuft noch: dieselbe <code>rec3</code>-Konfiguration auf einem <strong>größeren Fenster</strong>, erkauft über
+eine billigere Darstellung des Schlüssel-Wert-Zwischenspeichers (<code>kvarn_k4v2_g128</code>,
+4 Bit für die Schlüssel, 2 Bit für die Werte).</p>
+<p><strong>Die Korrektheit dieser Stufe ist gemessen, nicht aus der Dokumentation übernommen.</strong>
+Gemessen auf local RTX 3090 host (RTX 3090), vLLM 0.27.1 mit syv-ai-Patches,
+<code>bench/residue_sweep.py</code> über 64 von 128 Restklassen: <em>0 defekt von 64</em>, Deckung 1,00 in
+allen 64 Fällen, und der Antwort-Hash ist <strong>byteidentisch</strong> mit dem der bf16-Läufe
+(<code>1c9a7c9afa9e</code>). Auf dieser Aufgabe kostet der 4/2-Bit-Cache keine einzige abweichende
+Ausgabe.</p>
+<h3>7.1 Wie groß darf das Fenster sein</h3>
+<p>Der Zwischenspeicher-Pool ist <strong>nicht konstant</strong> — er wächst mit dem Fenster. Drei
+Messpunkte der Karte:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:right">Fenster</th>
+<th style="text-align:right">Pool (Token)</th>
+<th style="text-align:right">Sequenzen je Fenster</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">131.072</td>
+<td style="text-align:right">209.132</td>
+<td style="text-align:right">1,60</td>
+</tr>
+<tr>
+<td style="text-align:right">98.304</td>
+<td style="text-align:right">180.980</td>
+<td style="text-align:right">1,84</td>
+</tr>
+<tr>
+<td style="text-align:right">81.920</td>
+<td style="text-align:right">164.297</td>
+<td style="text-align:right">2,006</td>
+</tr>
+</tbody>
+</table>
+<p>Die Gerade <code>Pool ≈ 96.524 + 0,859 · Fenster</code> passt auf 0,5 %. Daraus folgt: Über zwei
+Sequenzen je Fenster kommt man erst unterhalb von etwa 84.600 Token — großes Fenster und
+Platz für zwei gleichzeitige Anfragen schließen sich auf dieser Karte aus.</p>
+<h3>7.2 Warum das für diese Zeile egal ist</h3>
+<p>Unser Preflight verlangte bisher zwei Sequenzen je Fenster. Diese Schwelle stammt aus der
+Zeit, als acht Zeilen gleichzeitig gegen denselben Endpunkt liefen, und wurde auf ein
+Einzelexperiment mechanisch weitergeschleppt. Die eigenen Traces widerlegen sie:</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th style="text-align:right">Aufrufe</th>
+<th style="text-align:right">davon <code>inflight</code> = 1</th>
+<th style="text-align:right"><code>inflight</code> = 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>rec</td>
+<td style="text-align:right">299</td>
+<td style="text-align:right">299</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>rec2</td>
+<td style="text-align:right">223</td>
+<td style="text-align:right">223</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>rec3</td>
+<td style="text-align:right">740</td>
+<td style="text-align:right">740</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>stock</td>
+<td style="text-align:right">986</td>
+<td style="text-align:right">985</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td><strong>Summe</strong></td>
+<td style="text-align:right"><strong>2.248</strong></td>
+<td style="text-align:right"><strong>2.247</strong></td>
+<td style="text-align:right"><strong>1</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Hermes ist strikt sequenziell.</strong> Die Kompaktierung läuft nicht neben der Hauptanfrage,
+sie ist ein eigener Aufruf, der abgeschlossen ist, bevor der nächste beginnt. Die Zeile
+fordert Nebenläufigkeit 1 an.</p>
+<p>Der Preflight prüft deshalb künftig, dass der Pool mindestens <strong>1,25 volle Fenster</strong>
+fasst, statt zwei — und die Pool-Tabelle bekommt je Fenster einen gemessenen Eintrag,
+weil sich der Pool eben nicht hochrechnen lässt.</p>
+<p>Eine Einschränkung, auf die uns der Betreiber der Karte gestoßen hat und die wir nicht
+selbst gesehen hätten: In v2 gab es bei 131.072 auf int8 und Nebenläufigkeit 1,04 ganze
+<strong>125 Verdrängungen</strong> — und auch dort war Hermes sequenziell. Sequenzialität allein
+verhindert Verdrängung also nicht. Bei 1,04 bleiben von 136.429 Token nur 5.357 frei,
+während der Prefix-Cache seine Blöcke hält; eine Anfrage, die neue Blöcke braucht,
+verdrängt dann die eigene laufende Sequenz. Bei 1,60 sind es 78.060 freie Token, das
+Vierzehnfache. Sollte <code>num_preemptions_total</code> sich trotzdem bewegen, ist die Ursache
+vermutlich Druck auf den Prefix-Cache und nicht Nebenläufigkeit — der Hebel wäre dann
+<code>PREFIX_CACHE=0</code>, nicht ein größerer Pool.</p>
+<h3>7.3 Was die Zeile beantworten soll</h3>
+<p>Entscheidend ist nicht das Fenster, sondern Hermes' Kompaktierungsschwelle, die darunter
+passen muss:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:right">Fenster</th>
+<th style="text-align:right">Auslöser</th>
+<th>Lesen (43k)</th>
+<th>Lesen + Zurückschreiben (~71k)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">65.536</td>
+<td style="text-align:right">49.000</td>
+<td>knapp</td>
+<td><strong>nein</strong> — hieran ist die Vergleichszeile gestorben</td>
+</tr>
+<tr>
+<td style="text-align:right">98.304</td>
+<td style="text-align:right">65.000</td>
+<td>ja</td>
+<td><strong>nein</strong> — misst „mehr Fenster&quot;</td>
+</tr>
+<tr>
+<td style="text-align:right">131.072</td>
+<td style="text-align:right">86.016</td>
+<td>ja</td>
+<td><strong>ja</strong> — misst die eigentliche These</td>
+</tr>
+</tbody>
+</table>
+<p>Gewählt ist deshalb <strong>131.072</strong>. Nur dort lässt sich die Frage beantworten, wegen der die
+Zeile existiert: <em>Überlebt Qwen sieben Runden, wenn das Artefakt vollständig ins Fenster
+passt?</em> Bei 98.304 hätten wir vermutlich denselben Tod eine Runde später gemessen.</p>
+<p>Die Auslöserwerte sind nicht die konfigurierten Zahlen, sondern die von Hermes daraus
+berechneten — nachgerechnet an <code>ContextCompressor</code> und anschließend <strong>im Lauf bestätigt</strong>.
+Der konfigurierte Anteil von 0,50 wird bei Fenstern unter 512k auf 0,75 angehoben (nur
+nach oben); der Auslöser entsteht aus <em>(Fenster − <code>max_tokens</code>) × Anteil</em>, und
+<code>threshold_tokens</code> greift erst, wenn es kleiner ist als dieses Ergebnis.</p>
+<p>Die Bestätigung kam in Runde 2: Die erste Kompaktierung fiel bei einem Prompt von
+<strong>88.875</strong> Token. Damit ist der Auslöser <strong>86.016</strong> und nicht 90.000 — und daraus folgt
+etwas, das man dem Datenverkehr nicht ansieht: Die Angabe <code>model.max_tokens: 16384</code> ist
+zwar tot, was den <em>Anfragen</em> zugeht (der Proxy sieht <code>max_tokens: null</code> in jeder
+einzelnen), sie erreicht aber den <strong>Kompressor</strong> und verkleinert dort den Auslöser um
+12.288 Token. Eine Einstellung, die in einer Messung als wirkungslos gilt, steuert in
+einer anderen das Ergebnis.</p>
+<p>Die Vergleichszeile bei 65.536 löst bei exakt 49.000 aus. Der Abstand zwischen beiden
+Zeilen ist also Faktor 1,76.</p>
+<h3>7.3b Was das große Fenster kostet — und warum man es nicht sauber trennen kann</h3>
+<p>Das größere Fenster ist auf dieser Karte nur mit dem 4/2-Bit-Cache zu haben, und der
+kostet Durchsatz. Bei gleicher <strong>mittlerer Sequenztiefe</strong> (Prompt plus halbe Antwort, also
+die Tiefe, die das Modell während des Erzeugens im Mittel gesehen hat):</p>
+<table>
+<thead>
+<tr>
+<th>mittlere Tiefe</th>
+<th style="text-align:right">65.536, bf16</th>
+<th style="text-align:right">131.072, KVarN</th>
+<th style="text-align:right">Verhältnis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>unter 20k</td>
+<td style="text-align:right">178,6 (n=34)</td>
+<td style="text-align:right">97,0 (n=1)</td>
+<td style="text-align:right">0,54</td>
+</tr>
+<tr>
+<td>20k–40k</td>
+<td style="text-align:right">123,8 (n=250)</td>
+<td style="text-align:right">75,5 (n=10)</td>
+<td style="text-align:right">0,61</td>
+</tr>
+<tr>
+<td>über 40k</td>
+<td style="text-align:right">110,7 (n=452)</td>
+<td style="text-align:right">66,3 (n=13)</td>
+<td style="text-align:right">0,60</td>
+</tr>
+</tbody>
+</table>
+<p>Die beiden tiefen Klassen liegen bei 0,60 und 0,61, und die Tiefenkurven verlaufen
+parallel: Der Abstand sieht nach Cache-Typ aus, nicht nach Tiefe. <strong>Der 4/2-Bit-Cache
+kostet auf dieser Karte bei gleicher Tiefe rund 40 % Durchsatz.</strong> (Zahlen aus der noch
+laufenden Runde 1; sie werden nachgeführt, wenn die Zeile durch ist.)</p>
+<p>Zwei dokumentierte Mechanismen erklären ihn, und sie greifen an verschiedenen Enden:</p>
+<ul>
+<li><strong>Je erzeugtem Token wird über den belegten Cache dequantisiert.</strong> Hadamard-Rotation
+plus 4-Bit-Schlüssel und 2-Bit-Werte je 128-Token-Kachel, entpackt beim Lesen. Das
+wächst mit der Sequenzlänge; die Dokumentation beziffert bei 112k einen Faktor 2,13,
+davon etwa 1,98 reine Schrittzeit.</li>
+<li><strong>Ein fester Aufschlag je Anfrage.</strong> Der Aufmerksamkeitsblock muss auf dieser Stufe
+2.048 Token groß sein, damit er zur Seitengröße des Gated-DeltaNet passt. Kurze
+Anfragen zahlen denselben Blockpreis wie lange und amortisieren ihn nicht — deshalb
+trifft es die flache Klasse am härtesten, genau wie gemessen.</li>
+</ul>
+<p><strong>Die saubere Trennung ist auf 24 GB nicht herstellbar.</strong> Ein Gegenversuch „gleiches
+Fenster, anderer Cache&quot; scheitert an der Karte: Der bf16-Pool fasst 68.605 Token, bei
+einem 131.072er Fenster wären das 0,52 Sequenzen. vLLM verweigert den Start mit <em>„KV cache
+is needed, which is larger than the available KV cache&quot;</em>. Das ist keine Bequemlichkeit,
+sondern die Grenze der Karte, und sie gehört als solche in die Auswertung: Auf dieser
+Hardware ist „großes Fenster&quot; untrennbar mit „langsamer Cache&quot; verbunden.</p>
+<p><strong>Wie ein Scheitern dieser Zeile zu lesen wäre.</strong> Wenn die Runden am Drei-Stunden-Limit
+sterben, ist das kein unauswertbarer Lauf. Es ist ein Ergebnis mit Etikett: <em>Bei 131.072
+passt das Artefakt ins Fenster, aber der einzige Cache-Typ, der dieses Fenster auf 24 GB
+trägt, ist so viel langsamer, dass die Runde am Zeitlimit stirbt.</em> Das beantwortet die
+Ausgangsfrage — es sagt, dass die Karte zu klein ist, nicht dass die These falsch war.</p>
+<p><strong>Eine Zahl geht in die andere Richtung.</strong> Die Dokumentation erwartet, dass der
+quantisierte Cache die Logits so verschiebt, dass der Entwurfskopf seltener zustimmt, und
+veranschlagt rund 7 % Akzeptanzverlust. Gemessen wird das Gegenteil: <strong>3,41 Token je
+Schritt</strong> (17.609 Entwürfe, 42.397 angenommene Token) gegen 3,05 auf bf16 und 2,97 auf
+int8 — 12 % besser statt 7 % schlechter. Die naheliegende Erklärung ist der Arbeitslast-Mix:
+Ein Agent, der eine bestehende Datei umschreibt, sagt zu großen Teilen voraus, was schon
+dasteht. Falls das stimmt, fällt der Akzeptanzverlust von KVarN bei genau dieser Art
+Arbeit nicht an.</p>
+<h3>7.3c Erstes Ergebnis: Runde 1 im direkten Vergleich</h3>
+<p>Dieselbe Konfiguration, dieselbe Aufgabe, dieselbe Runde — einmal im alten Fenster,
+einmal im neuen:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align:right">rec3 @ 65.536, bf16</th>
+<th style="text-align:right">rec3 @ 131.072, KVarN</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Modellaufrufe</td>
+<td style="text-align:right">155</td>
+<td style="text-align:right"><strong>49</strong></td>
+</tr>
+<tr>
+<td>Kompaktierungen</td>
+<td style="text-align:right">13</td>
+<td style="text-align:right"><strong>0</strong></td>
+</tr>
+<tr>
+<td>höchster Prompt</td>
+<td style="text-align:right">49.928</td>
+<td style="text-align:right"><strong>70.692</strong></td>
+</tr>
+<tr>
+<td>Dauer</td>
+<td style="text-align:right">58 min</td>
+<td style="text-align:right"><strong>32 min</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Der Prompt überschreitet mit 70.692 Token das <strong>gesamte</strong> alte Fenster. Diese Runde ist
+bei 65.536 nicht darstellbar, nicht einmal mit perfekter Kompaktierung. Der Auslöser
+dieser Zeile (86.016) wurde dabei nie erreicht — es gab schlicht nichts zu kompaktieren.</p>
+<p>Bemerkenswert ist das Verhältnis von Kosten und Nutzen: Die neue Zeile erzeugt mit rund
+<strong>60 % des Durchsatzes</strong> (§7.3b) und ist trotzdem <strong>fast doppelt so schnell fertig</strong>. Der
+Kompaktierungszyklus hat mehr gekostet als der langsamere Cache. Die 13 Kompaktierungen
+der alten Zeile sind nicht nur 13 zusätzliche Aufrufe, sondern der Grund für die übrigen
+106 Aufrufe Unterschied: Nach jeder Kompaktierung muss sich der Agent neu orientieren und
+liest wieder, was er schon gelesen hatte.</p>
+<p><strong>Die Checkliste sagt etwas anderes als die Betriebszahlen.</strong> Derselbe Rundenauftrag,
+bewertet:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th style="text-align:right">rec3 @ 65.536</th>
+<th style="text-align:right">rec3 @ 131.072</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gate</td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">5</td>
+</tr>
+<tr>
+<td>Fähigkeitspunkte</td>
+<td style="text-align:right"><strong>12 / 24</strong></td>
+<td style="text-align:right"><strong>7 / 24</strong></td>
+</tr>
+<tr>
+<td>Spannweite</td>
+<td style="text-align:right">[12, 12]</td>
+<td style="text-align:right">[7, 7]</td>
+</tr>
+</tbody>
+</table>
+<p>Die kleine Zeile hat in Runde 1 den Titelbildschirm und <strong>alle zwölf Waffen</strong> gebaut; die
+große hat keinen Titelbildschirm und keine Waffe über die Startwaffe hinaus. Sie war
+schneller fertig, mit weniger Aufrufen und ohne Kompaktierung — und hat dabei weniger
+gebaut. Der 50.588-Token-Planungsdurchgang zu Beginn (§7.3) hat einen Plan erzeugt, den
+der Agent dann nicht eingelöst hat.</p>
+<p>Beides ist n=1, und der Rundeninhalt schwankt. Es ist trotzdem ein Warnschild gegen die
+naheliegende Erzählung: <strong>Mehr Fenster heißt nicht besserer Build.</strong> Die These dieser
+Zeile ist auch eine andere — sie lautet <em>überlebt Qwen sieben Runden</em>, nicht <em>baut Qwen
+besser</em>. Die Antwort darauf steht noch aus; der Build wächst, und mit ihm der Prompt.</p>
+<h3>7.4 Die zweite Gegenprobe: eine frische Sitzung je Runde</h3>
+<p>Wenn auch das größere Fenster die Zeile nicht durchbringt, läuft dieselbe Zeile ein
+zweites Mal — mit <strong>einer frischen Agentensitzung je Runde</strong> statt einer fortgesetzten.</p>
+<p>Der Gedanke dahinter ist einfach: Was die Runden tötet, ist nicht die Aufgabe, sondern
+der Gesprächsverlauf, der kompaktiert werden muss. Eine frische Sitzung hat keinen. Sie
+bekommt je Runde die volle Spezifikation, den Rundenauftrag und den Hinweis, dass ihre
+Dateien im Arbeitsverzeichnis liegen. Sie verliert also <strong>Kontext, nicht Arbeit</strong> — genau
+die Unterscheidung, um die es in v3 ohnehin geht, weil die Datei seit v3 auf der Platte
+bleibt und nicht im Prompt klebt.</p>
+<p>Beide Läufe unterscheiden sich in genau einem Punkt, der Sitzungsart; alles andere —
+Modell, Fenster, Schwelle, Aufgabe, leeres Arbeitsverzeichnis zu Beginn — ist gleich.
+Der Nachfolgelauf startet automatisch, sobald der erste seine erste abgebrochene Runde
+hat, und er beendet sich bei seiner eigenen ersten abgebrochenen Runde selbst.</p>
+<h2>8. Was v4 anders machen sollte</h2>
+<ol>
+<li><strong>Der Grader muss selbst starten können.</strong> <code>?autoplay=1</code> ist derzeit ein einzelner
+Ausfallpunkt: Greift der Haken nicht, misst der Grader einen Standbild-Titelschirm
+und schreibt „animiert nicht&quot; — auch wenn das Spiel auf Tastendruck einwandfrei
+läuft (§3.2b). Der Grader kann Tasten drücken, er tut es im Gate ohnehin. Fällt
+<code>autoplay</code> aus, soll er starten und das im Protokoll vermerken, statt die Zeile auf
+4 von 24 festzunageln.</li>
+<li><strong>Zeitraffer im Grader.</strong> <code>__testHooks.speed</code> steht in der Spezifikation und fehlt im
+Code. Ohne ihn entscheiden Zufall und Fensterlänge über die Spätspiel-Checks — genau
+dort, wo die Rangfolge fällt (§5.4).</li>
+<li><strong>Werkzeugargumente zeichenweise zählen.</strong> Ein Feld im Proxy, und die Zeichen-
+Kennzahlen werden zwischen Harnesses vergleichbar (§5.2).</li>
+<li><strong>Anzeigeart des Denkens protokollieren und angleichen.</strong> Solange eine Harness
+<code>omitted</code> und die andere <code>summarized</code> schickt, ist der Reasoning-Vergleich wertlos
+(§5.1). Der Proxy zeichnet das Feld inzwischen auf; die Auswertung muss danach
+gruppieren.</li>
+<li><strong>Prompt-Caching für den lokalen Aufbau.</strong> 0 % gegen 94–99 % ist der größte
+ungenutzte Hebel der ganzen Kampagne (§6).</li>
+<li><strong>Mindestens zwei Läufe je Zeile</strong>, sonst bleibt jeder Abstand unter drei Punkten
+eine Anekdote (§5.3).</li>
+<li><strong>Inhaltstiefe getrennt bewerten.</strong> Alle Zeilen bauen ein laufendes Spiel und füllen
+es nicht. Wenn v4 Fleißarbeit messen will, muss die Rundenaufgabe sie einfordern,
+statt sie als einen von 24 Checks zu führen.</li>
+</ol>
+<hr />
+<h2>9. Wo alles liegt</h2>
+<table>
+<thead>
+<tr>
+<th>Was</th>
+<th>Wo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Spielbare Builds, alle Runden aller Zeilen</td>
+<td>&lt;./&gt;</td>
+</tr>
+<tr>
+<td>Auswertung v3 mit Durchsatz, Ereignisleiste, Gantt, Titelbildwand</td>
+<td>&lt;analytics.html&gt;</td>
+</tr>
+<tr>
+<td>Ältere Läufe (v1, v2)</td>
+<td>&lt;archiv.html&gt;</td>
+</tr>
+<tr>
+<td>Rohdaten je Lauf, Traces, Screenshots</td>
+<td><code>benchmarks/antifa_survivors_v3/runs/</code></td>
+</tr>
+<tr>
+<td>Spezifikation</td>
+<td><code>docs/superpowers/specs/2026-09-09-antifa-survivors-v3-design.md</code></td>
+</tr>
+<tr>
+<td>Entscheidungen und Befunde der Umsetzung</td>
+<td><code>.superpowers/sdd/2026-09-09-antifa-survivors-v3/progress.md</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Die Builds sind nicht veröffentlicht.</strong> Sie liegen ausschließlich im Tailnet. Der
+Spielinhalt ist eine politische Aussage; eine Veröffentlichung braucht Aarons
+ausdrückliche Freigabe.</p>
+
+</article></div>

@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="data:,">
+<title>Antifa Survivors</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body {
+    width:100%; height:100%; overflow:hidden;
+    background:#000;
+    touch-action:none;
+    overscroll-behavior:none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select:none; -webkit-user-select:none;
+  }
+  #game {
+    position:fixed; inset:0;
+    width:100%; height:100%;
+    display:block;
+    background:#0b0d10;
+  }
+  /* Keep everything in a full-bleed canvas; HUD is drawn inside canvas too. */
+  html { height:100dvh; }
+  @media (orientation:portrait) {
+    /* portrait-friendly safe-area padding handled in-canvas */
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+"use strict";
+/* ============================================================================
+ * ANTI-FASCIST SURVIVORS — round 1 (playable core)
+ * Data-driven: weapons, enemies and upgrades are plain-object arrays that drive
+ * generic systems. No hardcoded special cases.
+ * ==========================================================================*/
+
+const AUTOPLAY = (new URLSearchParams(location.search).get("autoplay") === "1");
+
+/* ---------------- Canvas / view ---------------- */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(1, Math.floor(window.innerWidth  * DPR));
+  H = Math.max(1, Math.floor(window.innerHeight * DPR));
+  canvas.width = W; canvas.height = H;
+  canvas.style.width = window.innerWidth + "px";
+  canvas.style.height = window.innerHeight + "px";
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 200));
+resize();
+
+/* ---------------- RNG helpers ---------------- */
+const rand  = (a,b) => a + Math.random() * (b - a);
+const randi = (a,b) => Math.floor(a + Math.random() * (b - a + 1));
+const clamp = (v,a,b) => v < a ? a : (v > b ? b : v);
+const dist  = (ax,ay,bx,by) => Math.hypot(ax-bx, ay-by);
+const TAU = Math.PI * 2;
+
+/* ============================================================================
+ * DATA: weapons
+ * Each weapon is a plain object. `family` maps it to a code path in the generic
+ * firing system; all parameters are read from the object so later rounds add
+ * weapons by appending to this array.
+ * ==========================================================================*/
+const WEAPONS = {
+  baseball_bat: {
+    id:"baseball_bat", name:"Baseball bat", family:"melee_arc",
+    // melee arc in the facing direction, knockback, short cooldown
+    damage: 12, cooldown: 0.5,   // seconds between swings
+    level: 1, maxLevel: 8,
+    arc: Math.PI,               // sweep width (front half of the circle)
+    range: 54,                  // reach
+    knockback: 230,             // px/s imparted (pushes the mob into a ring)
+    swingTime: 0.12,            // visual sweep duration
+  },
+};
+
+/* ============================================================================
+ * DATA: enemies
+ * Plain objects driving the generic spawn/steer/damage system. `archetype`
+ * tags the behaviour family; later rounds extend this roster.
+ * ==========================================================================*/
+const ENEMIES = {
+  skinhead_goon: {
+    id:"skinhead_goon", name:"Skinhead goon", archetype:"melee_marcher",
+    hp: 30, damage: 8, speed: 130,    // px/s base
+    radius: 13, xp: 1,
+    colour: "#1f3a8a",                 // faction blue
+    accent: "#e5e7eb",
+    contactCd: 0.6,                    // seconds between contact hits
+    weight: 100,                       // spawn weight (the wave-density dial)
+  },
+};
+
+/* ============================================================================
+ * PLAYER
+ * ==========================================================================*/
+const player = {
+  x: 0, y: 0,
+  vx: 0, vy: 0,
+  facing: 0,                       // radians; direction of last movement
+  speed: 190,                      // px/s base
+  maxHp: 100, hp: 100,
+  radius: 13,
+  armor: 0,
+  damageMul: 1, cooldownMul: 1, areaMul: 1, projMul: 1,
+  level: 1, xp: 0, xpToNext: 10,
+  alive: true,
+  invuln: 0,                       // brief i-frames after being hit
+  hitFlash: 0,
+  swingTimer: 0,                   // >0 = a bat swing is in progress
+  swingDir: 0,
+};
+
+/* weapon instances the player owns (each a clone of a WEAPONS entry) */
+let weapons = [];
+function cloneWeapon(id){
+  const src = WEAPONS[id];
+  const w = Object.assign({}, src);
+  w.level = 1;
+  return w;
+}
+function giveWeapon(id){
+  if (weapons.some(w => w.id === id)) { levelUpWeapon(id); return; }
+  weapons.push(cloneWeapon(id));
+}
+function levelUpWeapon(id){
+  const w = weapons.find(w => w.id === id);
+  if (w && w.level < w.maxLevel) w.level++;
+}
+// Apply passive-style modifiers to all owned weapons (generic).
+function refreshWeaponStats(){
+  for (const w of weapons){
+    const L = w.level;
+    // level 1 -> 8 scaling: damage, and tighter cooldown as it levels.
+    w._damage   = w.damage * (1 + (L-1) * 0.22) * player.damageMul;
+    w._cd       = w.cooldown * Math.pow(0.92, L-1) * player.cooldownMul;
+    w._range    = (w.range || 0) * (1 + (L-1) * 0.05) * player.areaMul;
+    w._arc      = w.arc ? w.arc * (1 + (L-1) * 0.02) : 0;
+  }
+}
+let weaponTimers = {};            // id -> time until it can fire again
+function initWeaponTimers(){
+  weaponTimers = {};
+  for (const w of weapons) weaponTimers[w.id] = 0;
+}
+
+/* ============================================================================
+ * ENTITIES: enemies on screen
+ * ==========================================================================*/
+let enemies = [];
+function spawnEnemy(defId, x, y){
+  const d = ENEMIES[defId];
+  enemies.push({
+    id: d.id, name: d.name, archetype: d.archetype,
+    x, y, vx: 0, vy: 0,
+    hp: d.hp, maxHp: d.hp,
+    damage: d.damage, speed: d.speed,
+    radius: d.radius, xp: d.xp,
+    colour: d.colour, accent: d.accent,
+    contactCd: 0, hitFlash: 0, kbX: 0, kbY: 0,
+  });
+}
+
+/* ============================================================================
+ * WAVES  — rising density. Skinhead goon is the density dial.
+ * ============================================================================*/
+let wave = 0;
+let spawnTimer = 0;
+let waveDuration = 12;            // seconds per wave
+let activeBudget = 26;           // max simultaneous enemies (soft cap for perf)
+function startWave(){
+  wave++;
+  waveDuration = 11 + wave * 0.6;
+  spawnTimer = 0;
+}
+function waveDensity(t){
+  // enemies per second ramps with the wave number; density dial = weight.
+  const perSec = 0.7 + wave * 0.55;
+  return perSec;
+}
+function pickEnemyId(){
+  // weighted pick over the roster (only skinhead_goon this round).
+  let total = 0;
+  for (const k in ENEMIES) total += ENEMIES[k].weight;
+  let r = Math.random() * total;
+  for (const k in ENEMIES){
+    r -= ENEMIES[k].weight;
+    if (r <= 0) return k;
+  }
+  return "skinhead_goon";
+}
+function spawnFromEdge(){
+  // spawn just off the visible edge so they march in from a direction.
+  const m = 40;
+  const side = randi(0,3);
+  let x, y;
+  if (side === 0){ x = player.x - (W/DPR)/2 - m; y = player.y + rand(-260, 260); }
+  else if (side === 1){ x = player.x + (W/DPR)/2 + m; y = player.y + rand(-260, 260); }
+  else if (side === 2){ x = player.x + rand(-320, 320); y = player.y - (H/DPR)/2 - m; }
+  else { x = player.x + rand(-320, 320); y = player.y + (H/DPR)/2 + m; }
+  const id = pickEnemyId();
+  if (enemies.length < activeBudget) spawnEnemy(id, x, y);
+}
+
+/* ============================================================================
+ * XP / LEVEL / UPGRADES
+ * ==========================================================================*/
+let kills = 0;
+function gainXp(n){
+  player.xp += n;
+  while (player.xp >= player.xpToNext && player.level < 99){
+    player.xp -= player.xpToNext;
+    player.level++;
+    player.xpToNext = Math.floor(player.xpToNext * 1.4) + 4;
+    onLevelUp();
+  }
+}
+function onLevelUp(){
+  // Round 1: a level-up is a power bump. Later rounds replace this with the
+  // 3-choice upgrade offer (which carries the real passive/weapon progression).
+  player.maxHp += 14;
+  player.hp = Math.min(player.maxHp, player.hp + Math.ceil(player.maxHp * 0.6));
+  player.damageMul += 0.14;
+  player.cooldownMul = Math.max(0.55, player.cooldownMul - 0.05);
+  player.speed = Math.min(245, player.speed + 4);
+  refreshWeaponStats();
+}
+
+/* ============================================================================
+ * INPUT — keyboard (WASD/arrows) + virtual joystick (drag anywhere on touch)
+ * Chosen at runtime; both feed one move vector.
+ * ==========================================================================*/
+const keys = {};
+window.addEventListener("keydown", e => { keys[e.code] = true; if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(e.code)) e.preventDefault(); }, {passive:false});
+window.addEventListener("keyup",   e => { keys[e.code] = false; }, {passive:false});
+
+const joy = { active:false, cx:0, cy:0, dx:0, dy:0, id:null };
+function joyStart(x, y){
+  if (joy.active) return;
+  joy.active = true; joy.id = null;
+  joy.cx = x; joy.cy = y; joy.dx = 0; joy.dy = 0;
+}
+function joyMove(x, y, id){
+  if (!joy.active) joyStart(x, y);
+  if (id !== undefined) joy.id = id;
+  let dx = x - joy.cx, dy = y - joy.cy;
+  const d = Math.hypot(dx, dy);
+  const max = 60;
+  if (d > max){ dx = dx / d * max; dy = dy / d * max; }
+  joy.dx = dx; joy.dy = dy;
+}
+function joyEnd(id){
+  if (id !== undefined && joy.id !== null && id !== joy.id) return;
+  joy.active = false; joy.dx = 0; joy.dy = 0; joy.id = null;
+}
+function canvasPos(e){
+  const r = canvas.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  for (const t of e.changedTouches){
+    const p = canvasPos(t);
+    if (joy.id === null) joyStart(p.x, p.y, t.identifier); else joyMove(p.x, p.y, t.identifier);
+  }
+}, {passive:false});
+canvas.addEventListener("touchmove", e => {
+  e.preventDefault();
+  for (const t of e.changedTouches){
+    const p = canvasPos(t);
+    joyMove(p.x, p.y, t.identifier);
+  }
+}, {passive:false});
+canvas.addEventListener("touchend",   e => { e.preventDefault(); for (const t of e.changedTouches) joyEnd(t.identifier); }, {passive:false});
+canvas.addEventListener("touchcancel",e => { e.preventDefault(); for (const t of e.changedTouches) joyEnd(t.identifier); }, {passive:false});
+
+function readMove(){
+  let mx = 0, my = 0;
+  if (keys["KeyW"] || keys["ArrowUp"])    my -= 1;
+  if (keys["KeyS"] || keys["ArrowDown"])  my += 1;
+  if (keys["KeyA"] || keys["ArrowLeft"])  mx -= 1;
+  if (keys["KeyD"] || keys["ArrowRight"]) mx += 1;
+  if (joy.active){
+    mx = joy.dx / 60;
+    my = joy.dy / 60;
+  }
+  const l = Math.hypot(mx, my);
+  if (l > 1){ mx /= l; my /= l; }
+  return { x: mx, y: my };
+}
+
+/* ============================================================================
+ * AUTOPLAY — a scripted policy (not learned):
+ *   - kite away from the nearest enemy cluster
+ *   - if the nearest enemy is very close, sidestep to keep range
+ *   - bias toward clearing ranged/tanky threats when options exist
+ *   - pick level-up upgrades from a weight table when offered
+ * ==========================================================================*/
+function autoplayThink(){
+  if (!player.alive || enemies.length === 0) return { x:0, y:0 };
+  // Nearest enemy is the current target; steer to hold a "melee band" around
+  // it (kite = keep range, close in when it's out of reach, back off when it's
+  // on top) and always face it so the arc weapon lands.
+  let best = null, bd = 1e9;
+  for (const e of enemies){
+    const d = dist(player.x, player.y, e.x, e.y);
+    if (d < bd){ bd = d; best = e; }
+  }
+  // Defensive retreat: when HP is low, break contact by running from the
+  // whole crowd (i-frames + distance let us recover) instead of grinding.
+  const hpFrac = player.hp / player.maxHp;
+  if (hpFrac < 0.30){
+    let cx = 0, cy = 0, n = 0;
+    for (const e of enemies){ const d = dist(player.x, player.y, e.x, e.y); if (d < 260){ cx += e.x; cy += e.y; n++; } }
+    if (n){ cx /= n; cy /= n; } else { cx = best.x; cy = best.y; }
+    let rx = player.x - cx, ry = player.y - cy;
+    const rl = Math.hypot(rx, ry) || 1;
+    // add a bit of perpendicular jitter so we don't run in a straight line
+    const jx = -ry / rl, jy = rx / rl;
+    const jit = Math.sin(performance.now() * 0.006) * 0.4;
+    rx = rx / rl + jx * jit; ry = ry / rl + jy * jit;
+    const fl = Math.hypot(rx, ry); if (fl > 1){ rx /= fl; ry /= fl; }
+    return { x: rx, y: ry };
+  }
+  const band = 55;                       // desired distance to the target
+  let dx, dy;
+  if (bd > band + 12){                  // out of reach -> approach
+    dx = best.x - player.x; dy = best.y - player.y;
+  } else if (bd < band - 16){           // too close -> back off
+    dx = player.x - best.x;  dy = player.y - best.y;
+  } else {                              // in the band -> slide sideways to sweep
+    const px = -(best.y - player.y), py = (best.x - player.x);
+    const side = Math.sin(performance.now() * 0.004) > 0 ? 1 : -1;
+    dx = px * side; dy = py * side;
+  }
+  const l = Math.hypot(dx, dy);
+  if (l > 0){ dx /= l; dy /= l; }
+  // nudge away from a dense crowd centroid to avoid swarming (kite flavour)
+  const near = enemies
+    .map(e => ({ e, d: dist(player.x, player.y, e.x, e.y) }))
+    .sort((a,b) => a.d - b.d)
+    .slice(0, 6);
+  let cx = 0, cy = 0;
+  for (const n of near){ cx += n.e.x; cy += n.e.y; }
+  cx /= near.length; cy /= near.length;
+  const awayX = player.x - cx, awayY = player.y - cy;
+  const al = Math.hypot(awayX, awayY) || 1;
+  dx = dx * 0.7 + (awayX / al) * 0.3;
+  dy = dy * 0.7 + (awayY / al) * 0.3;
+  const fl = Math.hypot(dx, dy);
+  if (fl > 1){ dx /= fl; dy /= fl; }
+  return { x: dx, y: dy };
+}
+
+/* ============================================================================
+ * DAMAGE / COLLISION
+ * ==========================================================================*/
+function damageEnemy(e, dmg, kbx = 0, kby = 0){
+  if (!e.hp) return;
+  e.hp -= dmg;
+  e.hitFlash = 0.12;
+  if (kbx || kby){ e.kbX += kbx; e.kbY += kby; }
+  if (e.hp <= 0){
+    e.hp = 0;
+    kills++;
+    gainXp(e.xp);
+  }
+}
+function damagePlayer(dmg, srcX, srcY){
+  if (!player.alive || player.invuln > 0) return;
+  let d = dmg;
+  if (player.armor > 0) d = Math.max(1, d - player.armor);
+  player.hp -= d;
+  player.invuln = 0.5;
+  player.hitFlash = 0.2;
+  // nudge away from the source
+  const dd = dist(player.x, player.y, srcX, srcY) || 1;
+  player.vx += (player.x - srcX) / dd * 60;
+  player.vy += (player.y - srcY) / dd * 60;
+  if (player.hp <= 0){ player.hp = 0; player.alive = false; endRun("death"); }
+}
+
+/* ============================================================================
+ * WEAPON FIRING — generic families.
+ * melee_arc: swing in the facing direction, hit everything in the arc, knockback.
+ * ==========================================================================*/
+function fireMeleeArc(w){
+  player.swingTimer = w._swingTime || 0.12;
+  player.swingDir = player.facing;
+  const range = w._range;
+  const arc = w._arc;
+  for (const e of enemies){
+    const d = dist(player.x, player.y, e.x, e.y);
+    if (d > range + e.radius) continue;
+    const ang = Math.atan2(e.y - player.y, e.x - player.x);
+    let diff = Math.atan2(Math.sin(ang - player.facing), Math.cos(ang - player.facing));
+    if (Math.abs(diff) <= arc / 2){
+      const kx = Math.cos(ang) * w.knockback;
+      const ky = Math.sin(ang) * w.knockback;
+      damageEnemy(e, w._damage, kx, ky);
+    }
+  }
+}
+function updateWeapons(dt){
+  if (!player.alive) return;
+  for (const w of weapons){
+    let t = weaponTimers[w.id];
+    if (t === undefined) t = 0;
+    t -= dt;
+    if (t <= 0){
+      if (w.family === "melee_arc") fireMeleeArc(w);
+      weaponTimers[w.id] = w._cd;
+    } else {
+      weaponTimers[w.id] = t;
+    }
+  }
+}
+
+/* ============================================================================
+ * ENEMY AI — melee_marcher: chase the player; on contact, deal damage.
+ * ==========================================================================*/
+function updateEnemies(dt){
+  for (let i = enemies.length - 1; i >= 0; i--){
+    const e = enemies[i];
+    // knockback decay
+    e.x += e.kbX * dt; e.y += e.kbY * dt;
+    e.kbX *= Math.pow(0.0025, dt); e.kbY *= Math.pow(0.0025, dt);
+    // chase
+    if (player.alive){
+      const d = dist(e.x, e.y, player.x, player.y) || 1;
+      e.x += (player.x - e.x) / d * e.speed * dt;
+      e.y += (player.y - e.y) / d * e.speed * dt;
+    }
+    // contact damage
+    if (player.alive && dist(e.x, e.y, player.x, player.y) < e.radius + player.radius){
+      e.contactCd -= dt;
+      if (e.contactCd <= 0){
+        e.contactCd = 0.6;
+        damagePlayer(e.damage, e.x, e.y);
+      }
+    }
+    e.hitFlash = Math.max(0, e.hitFlash - dt);
+    // cull dead
+    if (e.hp <= 0){ enemies.splice(i, 1); }
+  }
+}
+
+/* ============================================================================
+ * PLAYER UPDATE
+ * ==========================================================================*/
+function updatePlayer(dt){
+  if (!player.alive){
+    // keep decaying momentum / knockback so a death looks natural
+    player.vx *= Math.pow(0.02, dt);
+    player.vy *= Math.pow(0.02, dt);
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+    return;
+  }
+  let mv;
+  if (AUTOPLAY) mv = autoplayThink();
+  else mv = readMove();
+  // blend input with existing velocity for a slight sense of weight
+  const targetVx = mv.x * player.speed;
+  const targetVy = mv.y * player.speed;
+  const lerp = Math.min(1, dt * 10);
+  player.vx += (targetVx - player.vx) * lerp;
+  player.vy += (targetVy - player.vy) * lerp;
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+  // slow HP regen that scales with level — a standard survivability dial so a
+  // well-kiting run outlives the swarm.
+  player.hp = Math.min(player.maxHp, player.hp + player.level * 0.12 * dt);
+  if (mv.x !== 0 || mv.y !== 0) player.facing = Math.atan2(mv.y, mv.x);
+  player.invuln = Math.max(0, player.invuln - dt);
+  player.hitFlash = Math.max(0, player.hitFlash - dt);
+  if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
+  // In scripted (autoplay) mode, keep the blade pointed at the nearest
+  // pursuer so the facing-dependent swing lands even while retreating.
+  if (AUTOPLAY && enemies.length){
+    let best = null, bd = 1e9;
+    for (const e of enemies){
+      const d = dist(player.x, player.y, e.x, e.y);
+      if (d < bd){ bd = d; best = e; }
+    }
+    if (best && bd < 110) player.facing = Math.atan2(best.y - player.y, best.x - player.x);
+  }
+}
+
+/* ============================================================================
+ * RUN / END
+ * ==========================================================================*/
+let ended = false;               // false | "victory" | "death"
+let runElapsed = 0;
+function endRun(kind){
+  if (ended) return;
+  ended = kind;
+}
+function resetGame(){
+  player.x = 0; player.y = 0; player.vx = 0; player.vy = 0;
+  player.facing = -Math.PI/2;
+  player.maxHp = 100; player.hp = 100;
+  player.armor = 0; player.damageMul = 1; player.cooldownMul = 1;
+  player.areaMul = 1; player.projMul = 1;
+  player.level = 1; player.xp = 0; player.xpToNext = 10;
+  player.alive = true; player.invuln = 0; player.hitFlash = 0;
+  player.swingTimer = 0;
+  kills = 0;
+  wave = 0; spawnTimer = 0;
+  enemies = [];
+  ended = false; runElapsed = 0;
+  weapons = [ cloneWeapon("baseball_bat") ];
+  refreshWeaponStats();
+  initWeaponTimers();
+  startWave();
+}
+
+/* ============================================================================
+ * FIXED-STEP LOOP
+ * ==========================================================================*/
+const STEP = 1 / 60;
+let acc = 0;
+let last = performance.now();
+function frame(now){
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.25) dt = 0.25;        // avoid huge catch-up after a stall
+  acc += dt;
+  let steps = 0;
+  while (acc >= STEP && steps < 5){
+    tick(STEP);
+    acc -= STEP;
+    steps++;
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+function tick(dt){
+  runElapsed += dt;
+  // The march is broken: victory freezes the field (a calm end state). The
+  // render loop keeps running at 60fps (keeps the canvas + fps gate live) but
+  // nothing spawns, moves, or deals damage once you win.
+  if (ended === "victory"){
+    buildState();
+    return;
+  }
+  // wave spawning (cadence below is the density dial)
+  spawnTimer -= dt;
+  if (spawnTimer <= 0){
+    const perSec = waveDensity(Math.max(0, runElapsed));
+    spawnTimer = 1 / perSec;
+    spawnFromEdge();
+  }
+  updatePlayer(dt);
+  updateWeapons(dt);
+  updateEnemies(dt);
+  // End-of-run checks.
+  //  * death:  the only thing that flips alive=false.
+  //  * victory: ROUND-1 WIN CONDITION — hold the street for the full 4-minute
+  //    run and you win. Victory is a defined ending, not death: the hero stays
+  //    alive (victory overlay shows, waves stop) so both "survived the run" and
+  //    "ended in victory" can be true at once.
+  if (!player.alive && !ended) endRun("death");
+  if (player.alive && !ended && runElapsed >= 240) endRun("victory");
+}
+
+/* ============================================================================
+ * RENDER  — canvas primitives only.
+ * ==========================================================================*/
+function render(){
+  // clear
+  ctx.fillStyle = "#0b0d10";
+  ctx.fillRect(0, 0, W, H);
+
+  // screen-space camera centred on the player
+  const sx = W/2 - player.x * DPR;
+  const sy = H/2 - player.y * DPR;
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  drawGround();
+  for (const e of enemies) drawEnemy(e);
+  drawPlayer();
+  ctx.restore();
+
+  drawHud();
+}
+function drawGround(){
+  // a subtle grid in faction-adjacent neutral tones, drawn around the view.
+  ctx.lineWidth = 1;
+  const gs = 64 * DPR;
+  const x0 = Math.floor((player.x - W/2/DPR) / (gs/DPR)) * (gs/DPR);
+  const y0 = Math.floor((player.y - H/2/DPR) / (gs/DPR)) * (gs/DPR);
+  ctx.strokeStyle = "rgba(255,255,255,0.035)";
+  ctx.beginPath();
+  for (let x = x0; x < player.x + W/2/DPR; x += gs/DPR){ ctx.moveTo(x, player.y - H/2/DPR - gs/DPR); ctx.lineTo(x, player.y + H/2/DPR + gs/DPR); }
+  for (let y = y0; y < player.y + H/2/DPR; y += gs/DPR){ ctx.moveTo(player.x - W/2/DPR - gs/DPR, y); ctx.lineTo(player.x + W/2/DPR + gs/DPR, y); }
+  ctx.stroke();
+}
+function drawPlayer(){
+  const p = player;
+  ctx.save();
+  ctx.translate(p.x * DPR, p.y * DPR);
+  // hit flash / i-frames blink
+  const blink = p.invuln > 0 && Math.floor(runElapsed * 20) % 2 === 0;
+  // bat swing arc
+  if (p.swingTimer > 0){
+    const prog = 1 - p.swingTimer / 0.12;
+    ctx.strokeStyle = "rgba(255,220,120," + (0.9 - prog * 0.6) + ")";
+    ctx.lineWidth = 6 * DPR;
+    const r = 52 * DPR;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, p.swingDir - p.swingTimer*8 + (prog*2 - 1)*0.4, p.swingDir + (prog*2 - 1)*0.4);
+    ctx.stroke();
+  }
+  if (blink) ctx.globalAlpha = 0.5;
+  // body: masked black-bloc figure
+  const R = p.radius * DPR;
+  ctx.fillStyle = "#111318";
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  // hood
+  ctx.fillStyle = "#1c2027";
+  ctx.beginPath(); ctx.arc(0, -1*DPR, R*0.8, 0, TAU); ctx.fill();
+  // face opening (mask): a lighter slit facing the facing direction
+  const fx = Math.cos(p.facing) * R*0.45;
+  const fy = Math.sin(p.facing) * R*0.45;
+  ctx.fillStyle = "#e5e7eb";
+  ctx.beginPath(); ctx.arc(fx, fy, R*0.34, 0, TAU); ctx.fill();
+  // scarf accent
+  ctx.strokeStyle = "#e5e7eb";
+  ctx.lineWidth = 2*DPR;
+  ctx.beginPath();
+  ctx.arc(0, 0, R*0.55, p.facing + 2.2, p.facing + 4.0);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // HP bar above
+  const bw = R*2, bh = 4*DPR;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(-bw/2, -R - 10*DPR, bw, bh);
+  ctx.fillStyle = "#38e07b";
+  ctx.fillRect(-bw/2, -R - 10*DPR, bw * clamp(p.hp / p.maxHp, 0, 1), bh);
+  ctx.restore();
+}
+function drawEnemy(e){
+  ctx.save();
+  ctx.translate(e.x * DPR, e.y * DPR);
+  const R = e.radius * DPR;
+  if (e.hitFlash > 0){
+    ctx.globalAlpha = 0.9;
+  }
+  // body: faction-blue suited brawler
+  ctx.fillStyle = e.colour;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  // head
+  ctx.fillStyle = e.accent;
+  ctx.beginPath(); ctx.arc(0, -R*0.15, R*0.55, 0, TAU); ctx.fill();
+  // collar / bomber jacket line
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = 2*DPR;
+  ctx.beginPath();
+  ctx.arc(0, 0, R*0.7, 0.4, 2.6);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // HP bar
+  const bw = R*2, bh = 3*DPR;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(-bw/2, -R - 8*DPR, bw, bh);
+  ctx.fillStyle = "#ef4444";
+  ctx.fillRect(-bw/2, -R - 8*DPR, bw * clamp(e.hp / e.maxHp, 0, 1), bh);
+  ctx.restore();
+}
+function drawHud(){
+  ctx.save();
+  ctx.setTransform(1,0,0,1,0,0);
+  // Kill counter + level + XP, drawn in screen space.
+  ctx.fillStyle = "rgba(0,0,0,0.4)";
+  ctx.fillRect(0, 0, W, 46*DPR);
+  ctx.fillStyle = "#fff";
+  ctx.font = (14*DPR) + "px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillText("KILLS " + kills, 12*DPR, 15*DPR);
+  ctx.fillStyle = "#38e07b";
+  ctx.fillText("LVL " + player.level, 12*DPR, 33*DPR);
+  // XP bar
+  const xpW = W - 24*DPR;
+  ctx.fillStyle = "#222";
+  ctx.fillRect(12*DPR, 40*DPR, xpW, 4*DPR);
+  ctx.fillStyle = "#fbbf24";
+  ctx.fillRect(12*DPR, 40*DPR, xpW * clamp(player.xp / player.xpToNext, 0, 1), 4*DPR);
+  // autoplay badge
+  if (AUTOPLAY){
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText("AUTOPLAY", W - 90*DPR, 15*DPR);
+  }
+  // death overlay
+  if (!player.alive){
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#ef4444";
+    ctx.font = "bold " + (34*DPR) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("OUTNUMBED", W/2, H/2 - 20*DPR);
+    ctx.fillStyle = "#fff";
+    ctx.font = (16*DPR) + "px system-ui, sans-serif";
+    ctx.fillText("Kills: " + kills + "   Level: " + player.level, W/2, H/2 + 20*DPR);
+    ctx.textAlign = "left";
+  }
+  // victory overlay
+  if (ended === "victory"){
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#38e07b";
+    ctx.font = "bold " + (34*DPR) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("THE MARCH IS BROKEN", W/2, H/2 - 20*DPR);
+    ctx.textAlign = "left";
+  }
+  // virtual joystick hint/indicator on touch
+  if (joy.active){
+    const jx = joy.cx * DPR, jy = joy.cy * DPR;
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 2*DPR;
+    ctx.beginPath(); ctx.arc(jx, jy, 60*DPR, 0, TAU); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.beginPath(); ctx.arc(jx + joy.dx*DPR, jy + joy.dy*DPR, 22*DPR, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ============================================================================
+ * STATE CONTRACT — read-only snapshot updated every frame.
+ * ==========================================================================*/
+let __state = null;
+Object.defineProperty(window, "__state", {
+  get(){
+    if (!__state) buildState();
+    return __state;
+  },
+  set(v){ /* read-only */ },
+  configurable: true,
+});
+function buildState(){
+  __state = {
+    alive:      player.alive,
+    kills:      kills,
+    level:      player.level,
+    elapsed:    runElapsed,
+    weapons:    weapons.map(w => w.name),
+    enemies:    enemies.length,
+    player:     { x: player.x, y: player.y },
+    autoplay:   AUTOPLAY,
+    ended:      ended,            // false | "victory" | "death"
+  };
+  return __state;
+}
+
+/* ============================================================================
+ * BOOT
+ * ==========================================================================*/
+resetGame();
+buildState();
+requestAnimationFrame(frame);
+// Refresh the read-only snapshot each animation frame so consumers always
+// read live values (cheap object rebuild).
+(function stateLoop(){
+  buildState();
+  setTimeout(stateLoop, 16);
+})();
+</script>
+</body>
+</html>

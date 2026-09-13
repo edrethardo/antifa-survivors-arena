@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Antifa Survivors - Round 2</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23000'/%3E%3Ctext x='16' y='20' text-anchor='middle' font-size='20' fill='%23fff' font-weight='bold'%3EA%3C/text%3E%3C/svg%3E">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a1a; touch-action: none; -webkit-user-select: none; user-select: none; font-family: Arial, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #levelUpModal {
+      display: none;
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0,0,0,0.8);
+      z-index: 1000;
+      justify-content: center;
+      align-items: center;
+    }
+    #levelUpModal.show { display: flex; }
+    .upgrade-choice {
+      background: #2a2a2a;
+      border: 2px solid #666;
+      padding: 20px;
+      margin: 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      min-width: 200px;
+      text-align: center;
+      color: #aaa;
+      font-weight: bold;
+      transition: all 0.2s;
+    }
+    .upgrade-choice:hover {
+      background: #3a3a3a;
+      border-color: #aaa;
+    }
+    .upgrade-choice.new { color: #4f4; }
+    .upgrade-choice.level { color: #f84; }
+  </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="levelUpModal">
+  <div id="upgradeContainer"></div>
+</div>
+
+<script>
+// ============================================================================
+// ROUND 2: PROGRESSION & WEAPONS
+// ============================================================================
+
+// Configuration
+const AUTOPLAY_ENABLED = new URLSearchParams(window.location.search).get('autoplay') !== '0';
+const CANVAS_WIDTH = 1024;
+const CANVAS_HEIGHT = 768;
+const STEP = 1/60; // 60 FPS fixed timestep
+const MAX_STEPS_PER_FRAME = 4;
+
+// ============================================================================
+// WEAPON DEFINITIONS - DATA-DRIVEN
+// ============================================================================
+
+const WEAPONS = {
+  baseball_bat: {
+    name: 'Baseball bat',
+    type: 'melee',
+    baseStats: { cooldown: 0.35, range: 140, damage: 12, knockback: 160 },
+    scaling: { damage: 1.15, knockback: 1.1 },
+    arc: Math.PI * 0.65,
+  },
+  brick: {
+    name: 'Brick',
+    type: 'projectile',
+    baseStats: { cooldown: 0.5, range: 300, damage: 8, speed: 400 },
+    scaling: { damage: 1.2, speed: 1.08 },
+  },
+  molotov: {
+    name: 'Molotov cocktail',
+    type: 'projectile',
+    baseStats: { cooldown: 1.0, range: 250, damage: 6, speed: 300, poolDamage: 3, poolDuration: 3 },
+    scaling: { damage: 1.15, poolDamage: 1.15 },
+  },
+  chain: {
+    name: 'Chain',
+    type: 'boomerang',
+    baseStats: { cooldown: 0.8, range: 200, damage: 5, speed: 350 },
+    scaling: { damage: 1.25, speed: 1.1 },
+  },
+};
+
+// ============================================================================
+// PASSIVE DEFINITIONS
+// ============================================================================
+
+const PASSIVES = {
+  steel_toecaps: {
+    name: 'Steel toecaps',
+    effect: 'damage',
+    value: 1.2,
+  },
+  running_shoes: {
+    name: 'Running shoes',
+    effect: 'speed',
+    value: 1.25,
+  },
+};
+
+// ============================================================================
+// ENEMY DEFINITIONS - DATA-DRIVEN
+// ============================================================================
+
+const ENEMY_TYPES = {
+  skinhead_goon: {
+    name: 'Skinhead goon',
+    baseStats: { radius: 11, hp: 10, speed: 110, damage: 1 },
+    color: '#2a5090',
+    dropXp: 10,
+  },
+  torchbearer: {
+    name: 'Torchbearer',
+    baseStats: { radius: 13, hp: 20, speed: 60, damage: 2 },
+    color: '#d85a2a',
+    dropXp: 25,
+  },
+  troll: {
+    name: 'Troll',
+    baseStats: { radius: 6, hp: 3, speed: 140, damage: 0.5 },
+    color: '#4a4a8a',
+    dropXp: 5,
+  },
+};
+
+// ============================================================================
+// GAME STATE
+// ============================================================================
+
+const gameState = {
+  alive: true,
+  kills: 0,
+  level: 1,
+  elapsed: 0,
+  wave: 0,
+  enemies: [],
+  projectiles: [],
+  pools: [],
+  autoplay: AUTOPLAY_ENABLED,
+  fps: 60,
+  xp: 0,
+  xpForNextLevel: 100,
+  ownedWeapons: ['baseball_bat'],
+  weaponLevels: { baseball_bat: 1 },
+  ownedPassives: [],
+  levelUpPending: false,
+};
+
+const player = {
+  x: CANVAS_WIDTH / 2,
+  y: CANVAS_HEIGHT / 2,
+  vx: 0,
+  vy: 0,
+  radius: 15,
+  maxHp: 100,
+  hp: 100,
+  speed: 220,
+  color: '#111',
+  facing: 0,
+};
+
+const weaponState = {
+  baseball_bat: { lastFire: 0 },
+  brick: { lastFire: 0 },
+  molotov: { lastFire: 0 },
+  chain: { lastFire: 0 },
+};
+
+const waves = [
+  { time: 0.5, count: 2, type: 'skinhead_goon' },
+  { time: 3, count: 4, type: 'skinhead_goon' },
+  { time: 6, count: 6, type: 'skinhead_goon' },
+  { time: 10, count: 2, type: 'torchbearer' },
+  { time: 12, count: 8, type: 'skinhead_goon' },
+  { time: 15, count: 10, type: 'skinhead_goon' },
+  { time: 20, count: 4, type: 'troll' },
+  { time: 26, count: 15, type: 'skinhead_goon' },
+  { time: 33, count: 18, type: 'skinhead_goon' },
+  { time: 40, count: 20, type: 'skinhead_goon' },
+];
+
+// ============================================================================
+// INPUT HANDLING
+// ============================================================================
+
+const keys = {};
+let touchActive = false;
+let touchX = 0, touchY = 0;
+
+document.addEventListener('keydown', (e) => {
+  keys[e.key.toLowerCase()] = true;
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) {
+    e.preventDefault();
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  keys[e.key.toLowerCase()] = false;
+});
+
+document.addEventListener('touchstart', (e) => {
+  touchActive = true;
+  const rect = gameCanvas.getBoundingClientRect();
+  touchX = (e.touches[0].clientX - rect.left) * (CANVAS_WIDTH / rect.width);
+  touchY = (e.touches[0].clientY - rect.top) * (CANVAS_HEIGHT / rect.height);
+  e.preventDefault();
+}, { passive: false });
+
+document.addEventListener('touchmove', (e) => {
+  if (touchActive) {
+    const rect = gameCanvas.getBoundingClientRect();
+    touchX = (e.touches[0].clientX - rect.left) * (CANVAS_WIDTH / rect.width);
+    touchY = (e.touches[0].clientY - rect.top) * (CANVAS_HEIGHT / rect.height);
+    e.preventDefault();
+  }
+}, { passive: false });
+
+document.addEventListener('touchend', (e) => {
+  touchActive = false;
+  e.preventDefault();
+}, { passive: false });
+
+function getInputVector() {
+  let dx = 0, dy = 0;
+  if (keys['w'] || keys['arrowup']) dy -= 1;
+  if (keys['s'] || keys['arrowdown']) dy += 1;
+  if (keys['a'] || keys['arrowleft']) dx -= 1;
+  if (keys['d'] || keys['arrowright']) dx += 1;
+
+  if (touchActive) {
+    dx = (touchX - player.x) / 100;
+    dy = (touchY - player.y) / 100;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      dx /= len;
+      dy /= len;
+    }
+  }
+
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  return { dx, dy };
+}
+
+// ============================================================================
+// WEAPON LEVELING
+// ============================================================================
+
+function getWeaponStats(weaponId) {
+  const weapon = WEAPONS[weaponId];
+  const level = gameState.weaponLevels[weaponId] || 1;
+  const stats = { ...weapon.baseStats };
+
+  for (const key in weapon.scaling) {
+    stats[key] = stats[key] * Math.pow(weapon.scaling[key], level - 1);
+  }
+
+  return stats;
+}
+
+// ============================================================================
+// LEVEL UP SYSTEM
+// ============================================================================
+
+function chooseLevelUp(choice) {
+  if (choice.type === 'new_weapon') {
+    gameState.ownedWeapons.push(choice.id);
+    gameState.weaponLevels[choice.id] = 1;
+    weaponState[choice.id] = { lastFire: 0 };
+  } else if (choice.type === 'level_weapon') {
+    gameState.weaponLevels[choice.id]++;
+  } else if (choice.type === 'new_passive') {
+    gameState.ownedPassives.push(choice.id);
+  }
+  
+  gameState.levelUpPending = false;
+  document.getElementById('levelUpModal').classList.remove('show');
+}
+
+function autoChooseLevelUp() {
+  const unowned = Object.keys(WEAPONS).filter(id => !gameState.ownedWeapons.includes(id));
+  
+  // Prefer new weapons
+  if (unowned.length > 0 && Math.random() < 0.6) {
+    const weaponId = unowned[Math.floor(Math.random() * unowned.length)];
+    chooseLevelUp({ type: 'new_weapon', id: weaponId });
+  } else {
+    // Otherwise level up a random owned weapon
+    const ownedWeapon = gameState.ownedWeapons[Math.floor(Math.random() * gameState.ownedWeapons.length)];
+    chooseLevelUp({ type: 'level_weapon', id: ownedWeapon });
+  }
+}
+
+function showLevelUpChoices() {
+  gameState.levelUpPending = true;
+
+  // Auto-choose during autoplay
+  if (gameState.autoplay) {
+    autoChooseLevelUp();
+    return;
+  }
+
+  const unowned = Object.keys(WEAPONS).filter(id => !gameState.ownedWeapons.includes(id));
+  const choices = [];
+
+  // Option 1: New weapon if available
+  if (unowned.length > 0) {
+    const weaponId = unowned[Math.floor(Math.random() * unowned.length)];
+    choices.push({ type: 'new_weapon', id: weaponId, name: `Unlock: ${WEAPONS[weaponId].name}` });
+  }
+
+  // Option 2: Level up a random owned weapon
+  const ownedWeapon = gameState.ownedWeapons[Math.floor(Math.random() * gameState.ownedWeapons.length)];
+  choices.push({ type: 'level_weapon', id: ownedWeapon, name: `${WEAPONS[ownedWeapon].name} → Level ${gameState.weaponLevels[ownedWeapon] + 1}` });
+
+  // Option 3: Another weapon level or passive
+  if (unowned.length > 0) {
+    const weaponId = unowned[Math.floor(Math.random() * unowned.length)];
+    choices.push({ type: 'new_weapon', id: weaponId, name: `Unlock: ${WEAPONS[weaponId].name}` });
+  } else {
+    const passiveId = Object.keys(PASSIVES)[Math.floor(Math.random() * Object.keys(PASSIVES).length)];
+    choices.push({ type: 'new_passive', id: passiveId, name: `Acquire: ${PASSIVES[passiveId].name}` });
+  }
+
+  // Render choices
+  const container = document.getElementById('upgradeContainer');
+  container.innerHTML = '';
+  for (const choice of choices) {
+    const btn = document.createElement('div');
+    btn.className = 'upgrade-choice ' + choice.type;
+    btn.textContent = choice.name;
+    btn.addEventListener('click', () => chooseLevelUp(choice));
+    container.appendChild(btn);
+  }
+
+  document.getElementById('levelUpModal').classList.add('show');
+}
+
+// ============================================================================
+// AUTOPLAY LOGIC
+// ============================================================================
+
+function autoplayUpdate() {
+  if (!gameState.autoplay || gameState.enemies.length === 0 || gameState.levelUpPending) return;
+
+  let nearestDist = Infinity;
+  let nearestX = player.x, nearestY = player.y;
+  let threatCount = 0;
+
+  for (const e of gameState.enemies) {
+    const dist = Math.hypot(e.x - player.x, e.y - player.y);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearestX = e.x;
+      nearestY = e.y;
+    }
+    if (dist < 250) threatCount++;
+  }
+
+  if (threatCount > 0 && nearestDist < 280) {
+    // Kite away
+    const dx = player.x - nearestX;
+    const dy = player.y - nearestY;
+    const len = Math.hypot(dx, dy);
+    if (len > 5) {
+      player.vx = (dx / len) * player.speed;
+      player.vy = (dy / len) * player.speed;
+    }
+  } else {
+    // Approach
+    const dx = nearestX - player.x;
+    const dy = nearestY - player.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 10) {
+      player.vx = (dx / len) * player.speed;
+      player.vy = (dy / len) * player.speed;
+    } else {
+      player.vx *= 0.9;
+      player.vy *= 0.9;
+    }
+  }
+}
+
+// ============================================================================
+// GAME LOOP
+// ============================================================================
+
+function spawnWave() {
+  const wave = waves[gameState.wave];
+  if (!wave) return;
+
+  for (let i = 0; i < wave.count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 140 + Math.random() * 80;
+    const typeId = wave.type;
+    const typeDef = ENEMY_TYPES[typeId];
+    
+    gameState.enemies.push({
+      x: player.x + Math.cos(angle) * dist,
+      y: player.y + Math.sin(angle) * dist,
+      vx: 0,
+      vy: 0,
+      type: typeId,
+      ...JSON.parse(JSON.stringify(typeDef.baseStats)),
+      maxHp: typeDef.baseStats.hp,
+      color: typeDef.color,
+      dropXp: typeDef.dropXp,
+    });
+  }
+  gameState.wave++;
+}
+
+function updatePlayer(dt) {
+  if (!gameState.autoplay) {
+    const input = getInputVector();
+    player.vx = input.dx * player.speed;
+    player.vy = input.dy * player.speed;
+  }
+
+  autoplayUpdate();
+
+  if (Math.hypot(player.vx, player.vy) > 10) {
+    player.facing = Math.atan2(player.vy, player.vx);
+  }
+
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  player.x = Math.max(player.radius, Math.min(CANVAS_WIDTH - player.radius, player.x));
+  player.y = Math.max(player.radius, Math.min(CANVAS_HEIGHT - player.radius, player.y));
+}
+
+function fireWeapons(dt) {
+  if (gameState.levelUpPending) return;
+
+  for (const weaponId of gameState.ownedWeapons) {
+    const weapon = WEAPONS[weaponId];
+    const stats = getWeaponStats(weaponId);
+    const state = weaponState[weaponId] || { lastFire: 0 };
+    if (!weaponState[weaponId]) weaponState[weaponId] = state;
+
+    state.lastFire += dt;
+    if (state.lastFire < stats.cooldown) continue;
+
+    if (weapon.type === 'melee') {
+      fireBaseball(weapon, stats);
+    } else if (weapon.type === 'projectile' && weaponId === 'brick') {
+      fireBrick(stats);
+    } else if (weapon.type === 'projectile' && weaponId === 'molotov') {
+      fireMolotov(stats);
+    } else if (weapon.type === 'boomerang') {
+      fireChain(stats);
+    }
+
+    state.lastFire = 0;
+  }
+}
+
+function fireBaseball(weapon, stats) {
+  for (const e of gameState.enemies) {
+    const dx = e.x - player.x;
+    const dy = e.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    const angleDiff = Math.abs(angle - player.facing);
+    const normalDiff = Math.min(angleDiff, Math.PI * 2 - angleDiff);
+
+    if (dist < stats.range && normalDiff < weapon.arc / 2) {
+      e.hp -= stats.damage;
+      e.vx += Math.cos(player.facing) * stats.knockback;
+      e.vy += Math.sin(player.facing) * stats.knockback;
+    }
+  }
+}
+
+function fireBrick(stats) {
+  let target = null;
+  let minDist = Infinity;
+
+  for (const e of gameState.enemies) {
+    const dist = Math.hypot(e.x - player.x, e.y - player.y);
+    if (dist < minDist) {
+      minDist = dist;
+      target = e;
+    }
+  }
+
+  if (target) {
+    const dx = target.x - player.x;
+    const dy = target.y - player.y;
+    const len = Math.hypot(dx, dy);
+    gameState.projectiles.push({
+      x: player.x,
+      y: player.y,
+      vx: (dx / len) * stats.speed,
+      vy: (dy / len) * stats.speed,
+      damage: stats.damage,
+      radius: 5,
+      weapon: 'brick',
+      lifetime: 5,
+    });
+  }
+}
+
+function fireMolotov(stats) {
+  const angle = player.facing + (Math.random() - 0.5) * 0.4;
+  const vx = Math.cos(angle) * stats.speed;
+  const vy = Math.sin(angle) * stats.speed;
+
+  gameState.projectiles.push({
+    x: player.x,
+    y: player.y,
+    vx: vx,
+    vy: vy,
+    damage: stats.damage,
+    radius: 6,
+    weapon: 'molotov',
+    lifetime: 3,
+    poolDamage: stats.poolDamage,
+    poolDuration: stats.poolDuration,
+  });
+}
+
+function fireChain(stats) {
+  const angle = player.facing + Math.random() * Math.PI * 2;
+  gameState.projectiles.push({
+    x: player.x,
+    y: player.y,
+    vx: Math.cos(angle) * stats.speed,
+    vy: Math.sin(angle) * stats.speed,
+    damage: stats.damage,
+    radius: 4,
+    weapon: 'chain',
+    lifetime: 10,
+    maxRange: stats.range,
+  });
+}
+
+function updateProjectiles(dt) {
+  for (let i = gameState.projectiles.length - 1; i >= 0; i--) {
+    const p = gameState.projectiles[i];
+    p.lifetime -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+
+    // Out of bounds
+    if (p.x < -100 || p.x > CANVAS_WIDTH + 100 || p.y < -100 || p.y > CANVAS_HEIGHT + 100) {
+      gameState.projectiles.splice(i, 1);
+      continue;
+    }
+
+    // Lifetime expired
+    if (p.lifetime <= 0) {
+      if (p.weapon === 'molotov') {
+        gameState.pools.push({
+          x: p.x,
+          y: p.y,
+          damage: p.poolDamage,
+          radius: 50,
+          lifetime: p.poolDuration,
+        });
+      } else if (p.weapon === 'chain') {
+        // Reverse direction
+        p.vx *= -0.9;
+        p.vy *= -0.9;
+        p.lifetime = 2;
+      }
+      continue;
+    }
+
+    // Collision with enemies
+    for (let j = gameState.enemies.length - 1; j >= 0; j--) {
+      const e = gameState.enemies[j];
+      const dist = Math.hypot(e.x - p.x, e.y - p.y);
+      if (dist < p.radius + e.radius) {
+        e.hp -= p.damage;
+
+        if (p.weapon === 'brick') {
+          gameState.projectiles.splice(i, 1);
+          break;
+        } else if (p.weapon === 'chain') {
+          // Chain pierces, no removal
+        } else if (p.weapon === 'molotov') {
+          // Molotov explodes on hit
+          gameState.pools.push({
+            x: p.x,
+            y: p.y,
+            damage: p.poolDamage,
+            radius: 50,
+            lifetime: p.poolDuration,
+          });
+          gameState.projectiles.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
+}
+
+function updatePools(dt) {
+  for (let i = gameState.pools.length - 1; i >= 0; i--) {
+    const pool = gameState.pools[i];
+    pool.lifetime -= dt;
+
+    if (pool.lifetime <= 0) {
+      gameState.pools.splice(i, 1);
+      continue;
+    }
+
+    for (const e of gameState.enemies) {
+      const dist = Math.hypot(e.x - pool.x, e.y - pool.y);
+      if (dist < pool.radius) {
+        e.hp -= pool.damage * dt;
+      }
+    }
+  }
+}
+
+function updateEnemies(dt) {
+  for (let i = gameState.enemies.length - 1; i >= 0; i--) {
+    const e = gameState.enemies[i];
+
+    const dx = player.x - e.x;
+    const dy = player.y - e.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 5) {
+      e.vx = (dx / dist) * e.speed;
+      e.vy = (dy / dist) * e.speed;
+    }
+
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+
+    // Collision with player
+    if (dist < player.radius + e.radius) {
+      player.hp -= e.damage * dt;
+    }
+
+    // Death
+    if (e.hp <= 0) {
+      gameState.xp += e.dropXp;
+      gameState.kills++;
+      gameState.enemies.splice(i, 1);
+
+      // Check level up
+      if (gameState.xp >= gameState.xpForNextLevel) {
+        gameState.level++;
+        gameState.xp = 0;
+        gameState.xpForNextLevel = Math.floor(100 * Math.pow(1.1, gameState.level - 1));
+        showLevelUpChoices();
+      }
+    }
+  }
+
+  if (player.hp <= 0) {
+    gameState.alive = false;
+  }
+}
+
+function tick() {
+  if (!gameState.alive) return;
+
+  gameState.elapsed += STEP;
+
+  // Spawn waves
+  if (gameState.wave < waves.length && gameState.elapsed >= waves[gameState.wave].time) {
+    spawnWave();
+  }
+
+  updatePlayer(STEP);
+  updateEnemies(STEP);
+  fireWeapons(STEP);
+  updateProjectiles(STEP);
+  updatePools(STEP);
+}
+
+// ============================================================================
+// RENDERING
+// ============================================================================
+
+const gameCanvas = document.getElementById('gameCanvas');
+const ctx = gameCanvas.getContext('2d');
+
+function setupCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  gameCanvas.width = CANVAS_WIDTH * dpr;
+  gameCanvas.height = CANVAS_HEIGHT * dpr;
+  ctx.scale(dpr, dpr);
+}
+
+function render() {
+  // Clear
+  ctx.fillStyle = '#0f0f0f';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  // Draw pools
+  for (const pool of gameState.pools) {
+    ctx.fillStyle = 'rgba(200, 80, 20, 0.4)';
+    ctx.beginPath();
+    ctx.arc(pool.x, pool.y, pool.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw projectiles
+  for (const p of gameState.projectiles) {
+    if (p.weapon === 'brick') {
+      ctx.fillStyle = '#d45a3a';
+    } else if (p.weapon === 'molotov') {
+      ctx.fillStyle = '#f84a1a';
+    } else if (p.weapon === 'chain') {
+      ctx.fillStyle = '#888';
+    }
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw enemies
+  for (const e of gameState.enemies) {
+    ctx.fillStyle = e.color;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // HP bar
+    const barW = e.radius * 2.5;
+    const barH = 2;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(e.x - barW/2, e.y - e.radius - 6, barW, barH);
+    ctx.fillStyle = '#3f3';
+    const hpPct = Math.max(0, e.hp / e.maxHp);
+    ctx.fillRect(e.x - barW/2, e.y - e.radius - 6, barW * hpPct, barH);
+  }
+
+  // Draw player
+  ctx.fillStyle = player.color;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Facing indicator
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(player.x, player.y);
+  ctx.lineTo(
+    player.x + Math.cos(player.facing) * player.radius * 1.4,
+    player.y + Math.sin(player.facing) * player.radius * 1.4
+  );
+  ctx.stroke();
+
+  // Player HP bar
+  const hpBarW = 120;
+  const hpBarH = 6;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(CANVAS_WIDTH/2 - hpBarW/2, 12, hpBarW, hpBarH);
+  ctx.fillStyle = '#3f3';
+  ctx.fillRect(CANVAS_WIDTH/2 - hpBarW/2, 12, hpBarW * Math.max(0, player.hp / player.maxHp), hpBarH);
+
+  // XP bar
+  const xpBarW = 200;
+  const xpBarH = 4;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(CANVAS_WIDTH/2 - xpBarW/2, 22, xpBarW, xpBarH);
+  ctx.fillStyle = '#8f8';
+  const xpPct = gameState.xp / gameState.xpForNextLevel;
+  ctx.fillRect(CANVAS_WIDTH/2 - xpBarW/2, 22, xpBarW * xpPct, xpBarH);
+
+  // HUD
+  ctx.fillStyle = '#aaa';
+  ctx.font = '18px Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText(`HP: ${Math.ceil(player.hp)}/${player.maxHp}`, 16, 35);
+  ctx.fillText(`Kills: ${gameState.kills}`, 16, 60);
+  ctx.fillText(`Level: ${gameState.level}`, 16, 85);
+  ctx.fillText(`Time: ${gameState.elapsed.toFixed(1)}s`, 16, 110);
+  ctx.fillText(`Enemies: ${gameState.enemies.length}`, 16, 135);
+  ctx.fillText(`Weapons: ${gameState.ownedWeapons.length}`, 16, 160);
+
+  ctx.textAlign = 'right';
+  if (gameState.autoplay) {
+    ctx.fillStyle = '#f80';
+    ctx.fillText('AUTOPLAY', CANVAS_WIDTH - 16, 35);
+  }
+
+  // Game over
+  if (!gameState.alive) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.fillStyle = '#f44';
+    ctx.font = 'bold 56px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('DEFEATED', CANVAS_WIDTH/2, CANVAS_HEIGHT/2 - 20);
+    ctx.font = '28px Arial';
+    ctx.fillStyle = '#aaa';
+    ctx.fillText(`Kills: ${gameState.kills} | Time: ${gameState.elapsed.toFixed(1)}s`, CANVAS_WIDTH/2, CANVAS_HEIGHT/2 + 40);
+  }
+}
+
+// ============================================================================
+// MAIN LOOP
+// ============================================================================
+
+setupCanvas();
+window.addEventListener('resize', setupCanvas);
+
+let lastTime = performance.now();
+let accumulator = 0;
+let frameCount = 0;
+let fpsTime = 0;
+
+function mainLoop(currentTime) {
+  const dt = Math.min((currentTime - lastTime) / 1000, 0.1);
+  lastTime = currentTime;
+  accumulator += dt;
+  accumulator = Math.min(accumulator, 1); // Catch-up cap
+
+  let steps = 0;
+  while (accumulator >= STEP && steps < MAX_STEPS_PER_FRAME) {
+    tick();
+    accumulator -= STEP;
+    steps++;
+  }
+
+  render();
+
+  frameCount++;
+  fpsTime += dt;
+  if (fpsTime >= 1) {
+    gameState.fps = frameCount;
+    frameCount = 0;
+    fpsTime = 0;
+  }
+
+  requestAnimationFrame(mainLoop);
+}
+
+// Dedicated game tick loop that runs independently
+const gameTickInterval = setInterval(() => {
+  const now = performance.now();
+  const dt = Math.min((now - lastTime) / 1000, 0.1);
+  lastTime = now;
+  accumulator += dt;
+  accumulator = Math.min(accumulator, 1);
+
+  let steps = 0;
+  while (accumulator >= STEP && steps < MAX_STEPS_PER_FRAME) {
+    tick();
+    accumulator -= STEP;
+    steps++;
+  }
+}, 16.67);
+
+requestAnimationFrame(mainLoop);
+
+// ============================================================================
+// STATE CONTRACT - Exposed for testing
+// ============================================================================
+
+window.__state = {
+  get alive() { return gameState.alive; },
+  get kills() { return gameState.kills; },
+  get level() { return gameState.level; },
+  get elapsed() { return gameState.elapsed; },
+  get weapons() { return gameState.ownedWeapons || ['baseball_bat']; },
+  get enemies() { return gameState.enemies.length; },
+  get player() { return { x: player.x, y: player.y }; },
+  get autoplay() { return gameState.autoplay; },
+  get passives() { return gameState.ownedPassives || []; },
+};
+
+// Debug interface
+window.AF_DEBUG = {
+  state() { return {alive: gameState.alive, kills: gameState.kills, elapsed: gameState.elapsed, fps: gameState.fps, level: gameState.level, xp: gameState.xp}; },
+  keydir(d) { Object.keys(keys).forEach(k => keys[k] = false); if (d === 'up') keys['arrowup'] = true; else if (d === 'down') keys['arrowdown'] = true; else if (d === 'left') keys['arrowleft'] = true; else if (d === 'right') keys['arrowright'] = true; },
+  joy(x, y, active) { touchActive = active; touchX = player.x + x * 100; touchY = player.y + y * 100; },
+  setHp(h) { player.hp = h; if (h <= 0) gameState.alive = false; },
+  spawnNear(count) { for (let i = 0; i < count; i++) { const a = Math.random() * Math.PI * 2; const typeDef = ENEMY_TYPES.skinhead_goon; gameState.enemies.push({x: player.x + Math.cos(a)*150, y: player.y + Math.sin(a)*150, vx: 0, vy: 0, type: 'skinhead_goon', ...JSON.parse(JSON.stringify(typeDef.baseStats)), maxHp: typeDef.baseStats.hp, color: typeDef.color, dropXp: typeDef.dropXp}); } },
+  autoplay(v) { if (v !== undefined) gameState.autoplay = v; return gameState.autoplay; },
+};
+</script>
+</body>
+</html>

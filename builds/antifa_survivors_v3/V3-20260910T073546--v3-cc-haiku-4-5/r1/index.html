@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Antifa Survivors</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <script>
+    // ============================================================================
+    // GAME CONFIGURATION & STATE
+    // ============================================================================
+
+    const CANVAS_WIDTH = window.innerWidth;
+    const CANVAS_HEIGHT = window.innerHeight;
+    const FIXED_DT = 1 / 60; // Fixed timestep for 60 FPS
+
+    // Parse URL parameters
+    const urlParams = new URLSearchParams(window.location.search);
+    const AUTO_PLAY = urlParams.get('autoplay') === '1';
+
+    // Game state contract - exposed to window.__state
+    const gameState = {
+      mode: 'title', // 'title', 'running', 'ended'
+      alive: true,
+      kills: 0,
+      level: 1,
+      elapsed: 0,
+      weapons: ['Baseball bat'],
+      enemies: 0,
+      player: { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 },
+      autoplay: AUTO_PLAY,
+      audio: { playing: false, muted: true },
+      ended: false
+    };
+
+    // Expose state contract
+    window.__state = { ...gameState };
+
+    // Canvas setup
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+
+    // ============================================================================
+    // INPUT HANDLER
+    // ============================================================================
+
+    const inputManager = {
+      keys: {},
+      touchActive: false,
+      touchStartX: 0,
+      touchStartY: 0,
+      touchCurrentX: 0,
+      touchCurrentY: 0,
+
+      init() {
+        window.addEventListener('keydown', (e) => {
+          this.keys[e.key.toLowerCase()] = true;
+
+          // Start game on Space or Enter
+          if ((e.key === ' ' || e.key === 'Enter') && gameState.mode === 'title') {
+            this.startGame();
+          }
+          // Mute audio on M
+          if (e.key.toLowerCase() === 'm') {
+            audioManager.toggle();
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          this.keys[e.key.toLowerCase()] = false;
+        });
+
+        // Touch support
+        canvas.addEventListener('touchstart', (e) => {
+          const touch = e.touches[0];
+          this.touchActive = true;
+          this.touchStartX = touch.clientX;
+          this.touchStartY = touch.clientY;
+          this.touchCurrentX = touch.clientX;
+          this.touchCurrentY = touch.clientY;
+
+          // Start game on touch if on title screen
+          if (gameState.mode === 'title') {
+            this.startGame();
+          }
+
+          e.preventDefault();
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+          if (this.touchActive) {
+            const touch = e.touches[0];
+            this.touchCurrentX = touch.clientX;
+            this.touchCurrentY = touch.clientY;
+          }
+          e.preventDefault();
+        });
+
+        canvas.addEventListener('touchend', () => {
+          this.touchActive = false;
+        });
+      },
+
+      startGame() {
+        if (gameState.mode === 'title') {
+          gameState.mode = 'running';
+          gameState.alive = true;
+          gameState.kills = 0;
+          gameState.level = 1;
+          gameState.elapsed = 0;
+          gameState.weapons = ['Baseball bat'];
+
+          // Clear entities
+          enemies = [];
+          batSwings = [];
+
+          // Reset player
+          player.x = CANVAS_WIDTH / 2;
+          player.y = CANVAS_HEIGHT / 2;
+          player.hp = player.maxHp;
+
+          // Reset game systems
+          spawnTimer = 0;
+          weaponSystem['Baseball bat'].lastFire = 0;
+
+          audioManager.start();
+        }
+      },
+
+      getMovementVector() {
+        let vx = 0, vy = 0;
+
+        // Keyboard input (WASD + Arrow keys)
+        if (this.keys['w'] || this.keys['arrowup']) vy -= 1;
+        if (this.keys['s'] || this.keys['arrowdown']) vy += 1;
+        if (this.keys['a'] || this.keys['arrowleft']) vx -= 1;
+        if (this.keys['d'] || this.keys['arrowright']) vx += 1;
+
+        // Touch joystick (drag from any point on screen)
+        if (this.touchActive) {
+          const dx = this.touchCurrentX - this.touchStartX;
+          const dy = this.touchCurrentY - this.touchStartY;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const deadzone = 30;
+
+          if (dist > deadzone) {
+            vx += dx / dist;
+            vy += dy / dist;
+          }
+        }
+
+        // Normalize diagonal movement
+        const magnitude = Math.sqrt(vx * vx + vy * vy);
+        if (magnitude > 0) {
+          vx /= magnitude;
+          vy /= magnitude;
+        }
+
+        return { x: vx, y: vy };
+      }
+    };
+
+    // ============================================================================
+    // PLAYER ENTITY
+    // ============================================================================
+
+    const player = {
+      x: CANVAS_WIDTH / 2,
+      y: CANVAS_HEIGHT / 2,
+      vx: 0,
+      vy: 0,
+      speed: 200,
+      radius: 12,
+      maxHp: 100,
+      hp: 100,
+      facingAngle: 0,
+
+      update(dt) {
+        const movement = inputManager.getMovementVector();
+
+        // Update velocity
+        this.vx = movement.x * this.speed;
+        this.vy = movement.y * this.speed;
+
+        // Update facing angle based on last movement direction
+        if (movement.x !== 0 || movement.y !== 0) {
+          this.facingAngle = Math.atan2(movement.y, movement.x);
+        }
+
+        // Update position
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        // Clamp to canvas bounds with margin for radius
+        this.x = Math.max(this.radius, Math.min(CANVAS_WIDTH - this.radius, this.x));
+        this.y = Math.max(this.radius, Math.min(CANVAS_HEIGHT - this.radius, this.y));
+      },
+
+      draw(ctx) {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.facingAngle);
+
+        // Body (black hoodie)
+        ctx.fillStyle = '#1a1a1a';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 10, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Hood (darker area)
+        ctx.fillStyle = '#0d0d0d';
+        ctx.beginPath();
+        ctx.arc(0, -8, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Eye symbols (red circles for menace)
+        ctx.fillStyle = '#ff2222';
+        ctx.beginPath();
+        ctx.arc(-3, -8, 2.5, 0, Math.PI * 2);
+        ctx.arc(3, -8, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Face covering / scarf (red)
+        ctx.fillStyle = '#cc0000';
+        ctx.beginPath();
+        ctx.rect(-8, -2, 16, 6);
+        ctx.fill();
+
+        ctx.restore();
+      },
+
+      takeDamage(amount) {
+        this.hp = Math.max(0, this.hp - amount);
+        if (this.hp <= 0) {
+          gameState.alive = false;
+          gameState.mode = 'ended';
+          gameState.ended = 'death';
+        }
+      }
+    };
+
+    // ============================================================================
+    // WEAPON SYSTEM
+    // ============================================================================
+
+    const weaponSystem = {
+      'Baseball bat': {
+        cooldown: 0.5, // fire every 0.5 seconds
+        range: 50,
+        damage: 15,
+        knockback: 150,
+        arc: Math.PI / 2.5, // sweep angle
+        lastFire: 0
+      }
+    };
+
+    let batSwings = [];
+
+    class BatSwing {
+      constructor(x, y, angle) {
+        this.x = x;
+        this.y = y;
+        this.angle = angle;
+        this.age = 0;
+        this.duration = 0.15; // swing duration
+        this.range = 50;
+        this.damage = 15;
+        this.knockback = 150;
+        this.hitEnemies = new Set();
+      }
+
+      isActive() {
+        return this.age < this.duration;
+      }
+
+      checkHit(enemy) {
+        if (this.hitEnemies.has(enemy)) return false;
+
+        const dx = enemy.x - this.x;
+        const dy = enemy.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > this.range + enemy.radius) return false;
+
+        // Check if within arc
+        const angleToEnemy = Math.atan2(dy, dx);
+        const angleDiff = Math.abs(angleToEnemy - this.angle);
+
+        // Normalize angle difference to [0, PI]
+        if (angleDiff > Math.PI) {
+          angleDiff = Math.PI * 2 - angleDiff;
+        }
+
+        if (angleDiff > Math.PI / 2) return false;
+
+        this.hitEnemies.add(enemy);
+        return true;
+      }
+
+      update(dt) {
+        this.age += dt;
+      }
+
+      draw(ctx) {
+        if (!this.isActive()) return;
+
+        const progress = this.age / this.duration;
+        const sweepAngle = this.angle - Math.PI / 4 + progress * Math.PI / 2;
+
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(sweepAngle);
+
+        // Bat handle
+        ctx.strokeStyle = '#6B4423';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(20, 0);
+        ctx.stroke();
+
+        // Bat barrel
+        ctx.fillStyle = '#8B5A3C';
+        ctx.beginPath();
+        ctx.ellipse(45, 0, 10, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+
+    function fireWeapon(weaponName) {
+      const weapon = weaponSystem[weaponName];
+      if (!weapon) return;
+
+      weapon.lastFire += FIXED_DT;
+
+      if (weapon.lastFire >= weapon.cooldown) {
+        const swing = new BatSwing(player.x, player.y, player.facingAngle);
+        batSwings.push(swing);
+        weapon.lastFire = 0;
+      }
+    }
+
+    // ============================================================================
+    // ENEMY SYSTEM
+    // ============================================================================
+
+    let enemies = [];
+    let spawnTimer = 0;
+
+    class Enemy {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.vx = 0;
+        this.vy = 0;
+        this.speed = 140;
+        this.radius = 11;
+        this.maxHp = 20;
+        this.hp = 20;
+        this.type = 'skinhead'; // Skinhead goon
+        this.lastDamageTime = 0;
+        this.damageFlashDuration = 0.1;
+      }
+
+      update(dt) {
+        // Chase player
+        const dx = player.x - this.x;
+        const dy = player.y - this.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist > 0) {
+          this.vx = (dx / dist) * this.speed;
+          this.vy = (dy / dist) * this.speed;
+        }
+
+        // Update position
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+
+        // Clamp to bounds
+        this.x = Math.max(this.radius, Math.min(CANVAS_WIDTH - this.radius, this.x));
+        this.y = Math.max(this.radius, Math.min(CANVAS_HEIGHT - this.radius, this.y));
+
+        this.lastDamageTime -= dt;
+      }
+
+      takeDamage(amount) {
+        this.hp = Math.max(0, this.hp - amount);
+        this.lastDamageTime = this.damageFlashDuration;
+      }
+
+      draw(ctx) {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+
+        // Flash white on damage
+        const flashAmount = Math.max(0, this.lastDamageTime / this.damageFlashDuration);
+
+        // Body (blue, party color)
+        ctx.fillStyle = flashAmount > 0
+          ? `rgb(${Math.floor(255 * flashAmount)}, ${Math.floor(255 * flashAmount)}, 255)`
+          : '#0033ff';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 9, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Head (darker blue)
+        ctx.fillStyle = '#001a99';
+        ctx.beginPath();
+        ctx.arc(0, -8, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Boots (black)
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(-5, 10, 3, 4);
+        ctx.fillRect(2, 10, 3, 4);
+
+        // Bomber jacket detail
+        ctx.strokeStyle = '#002244';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, 2, 8, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
+    function spawnEnemyWave(count) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 180 + Math.random() * 100;
+        const x = player.x + Math.cos(angle) * distance;
+        const y = player.y + Math.sin(angle) * distance;
+
+        enemies.push(new Enemy(x, y));
+      }
+    }
+
+    // ============================================================================
+    // AUDIO MANAGER
+    // ============================================================================
+
+    const audioManager = {
+      context: null,
+      masterGain: null,
+      isEnabled: false,
+      muted: true,
+
+      init() {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        try {
+          this.context = new AudioContext();
+          this.masterGain = this.context.createGain();
+          this.masterGain.connect(this.context.destination);
+          this.masterGain.gain.value = 0.3;
+        } catch (e) {
+          console.warn('AudioContext not available');
+        }
+      },
+
+      start() {
+        if (!this.context) return;
+
+        // Resume context if suspended (browser policy)
+        if (this.context.state === 'suspended') {
+          this.context.resume().catch(() => {});
+        }
+
+        this.isEnabled = true;
+        if (!this.muted) {
+          this.playPunkRock();
+        }
+      },
+
+      playPunkRock() {
+        if (!this.context) return;
+
+        const now = this.context.currentTime;
+
+        // Bass line: low A (55 Hz)
+        const bassOsc = this.context.createOscillator();
+        const bassGain = this.context.createGain();
+        bassOsc.type = 'square';
+        bassOsc.frequency.value = 55;
+        bassGain.gain.setValueAtTime(0.15, now);
+
+        bassOsc.connect(bassGain);
+        bassGain.connect(this.masterGain);
+
+        bassOsc.start(now);
+        bassOsc.stop(now + 0.5);
+
+        // Simple drums: noise burst
+        const bufferSize = this.context.sampleRate * 0.08;
+        const noiseBuffer = this.context.createBuffer(1, bufferSize, this.context.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+
+        const drumSource = this.context.createBufferSource();
+        drumSource.buffer = noiseBuffer;
+        const drumGain = this.context.createGain();
+        drumGain.gain.setValueAtTime(0.1, now);
+
+        drumSource.connect(drumGain);
+        drumGain.connect(this.masterGain);
+
+        drumSource.start(now);
+
+        // Reschedule next beat
+        if (this.isEnabled && !this.muted) {
+          setTimeout(() => this.playPunkRock(), 400);
+        }
+      },
+
+      toggle() {
+        this.muted = !this.muted;
+        gameState.audio.muted = this.muted;
+
+        if (!this.muted && this.isEnabled) {
+          this.playPunkRock();
+        }
+      }
+    };
+
+    // ============================================================================
+    // COLLISION DETECTION
+    // ============================================================================
+
+    function updateCollisions() {
+      // Bat swings vs enemies
+      for (const swing of batSwings) {
+        if (!swing.isActive()) continue;
+
+        for (const enemy of enemies) {
+          if (swing.checkHit(enemy)) {
+            enemy.takeDamage(swing.damage);
+
+            // Apply knockback
+            const dx = enemy.x - swing.x;
+            const dy = enemy.y - swing.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            const knockbackForce = swing.knockback;
+
+            enemy.vx += (dx / dist) * knockbackForce;
+            enemy.vy += (dy / dist) * knockbackForce;
+          }
+        }
+      }
+
+      // Enemies vs player (continuous damage on contact)
+      for (const enemy of enemies) {
+        const dx = player.x - enemy.x;
+        const dy = player.y - enemy.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < player.radius + enemy.radius) {
+          player.takeDamage(40 * FIXED_DT); // 40 damage per second contact
+        }
+      }
+    }
+
+    // ============================================================================
+    // RENDERING
+    // ============================================================================
+
+    function drawTitleScreen() {
+      // Background
+      ctx.fillStyle = '#0a0a0a';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      const centerX = CANVAS_WIDTH / 2;
+      const centerY = CANVAS_HEIGHT / 2;
+
+      // Title
+      ctx.fillStyle = '#ff0000';
+      ctx.font = 'bold 48px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('ANTIFA SURVIVORS', centerX, 80);
+
+      // Antifascist imagery section
+      const artY = centerY - 60;
+
+      // Three downward-left arrows (pointing down-left)
+      ctx.strokeStyle = '#ff0000';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (let i = 0; i < 3; i++) {
+        const sx = centerX - 120 + i * 50;
+        const sy = artY;
+        const angle = Math.PI * 1.25; // down-left
+        const length = 40;
+
+        const ex = sx + Math.cos(angle) * length;
+        const ey = sy + Math.sin(angle) * length;
+
+        // Shaft
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // Arrowhead
+        const headSize = 8;
+        const headAngle1 = angle + Math.PI * 0.25;
+        const headAngle2 = angle - Math.PI * 0.25;
+
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + Math.cos(headAngle1) * headSize, ey + Math.sin(headAngle1) * headSize);
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex + Math.cos(headAngle2) * headSize, ey + Math.sin(headAngle2) * headSize);
+        ctx.stroke();
+      }
+
+      // Black flag
+      ctx.fillStyle = '#000000';
+      const flagX1 = centerX - 80;
+      const flagY = artY + 40;
+      ctx.fillRect(flagX1 - 20, flagY, 35, 50);
+      ctx.strokeStyle = '#888888';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(flagX1 - 2, flagY);
+      ctx.lineTo(flagX1 - 2, flagY + 60);
+      ctx.stroke();
+
+      // Red flag
+      ctx.fillStyle = '#cc0000';
+      const flagX2 = centerX - 10;
+      ctx.fillRect(flagX2 - 20, flagY, 35, 50);
+      ctx.beginPath();
+      ctx.moveTo(flagX2 - 2, flagY);
+      ctx.lineTo(flagX2 - 2, flagY + 60);
+      ctx.stroke();
+
+      // Instructions
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '16px Arial';
+      ctx.textAlign = 'center';
+      const instructY = CANVAS_HEIGHT - 120;
+      ctx.fillText('Press SPACE or ENTER to start', centerX, instructY);
+      ctx.fillText('or tap the screen', centerX, instructY + 30);
+
+      // Subtitle
+      ctx.font = 'italic 13px Arial';
+      ctx.fillStyle = '#aaaaaa';
+      ctx.fillText('A Vampire Survivors-style antifascist wave shooter', centerX, instructY + 60);
+    }
+
+    function drawHUD() {
+      ctx.font = 'bold 18px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+
+      // Top-left stats
+      ctx.fillText(`KILLS: ${gameState.kills}`, 20, 35);
+      ctx.fillText(`LEVEL: ${gameState.level}`, 20, 65);
+
+      // Time
+      const mins = Math.floor(gameState.elapsed / 60);
+      const secs = Math.floor(gameState.elapsed % 60);
+      const timeStr = `${mins}:${secs.toString().padStart(2, '0')}`;
+      ctx.fillText(`TIME: ${timeStr}`, 20, 95);
+
+      // HP bar (top-right)
+      const barWidth = 180;
+      const barHeight = 24;
+      const barX = CANVAS_WIDTH - barWidth - 20;
+      const barY = 20;
+
+      // Background
+      ctx.fillStyle = '#333333';
+      ctx.fillRect(barX, barY, barWidth, barHeight);
+
+      // Health bar
+      const hpPercent = Math.max(0, player.hp / player.maxHp);
+      if (hpPercent > 0.6) ctx.fillStyle = '#00ff00';
+      else if (hpPercent > 0.3) ctx.fillStyle = '#ffff00';
+      else ctx.fillStyle = '#ff0000';
+
+      ctx.fillRect(barX, barY, barWidth * hpPercent, barHeight);
+
+      // Border
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(barX, barY, barWidth, barHeight);
+
+      // HP text
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`HP: ${Math.ceil(player.hp)} / ${player.maxHp}`, barX + barWidth / 2, barY + 17);
+
+      // Enemy count (bottom left)
+      ctx.font = '14px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ff6666';
+      ctx.fillText(`ENEMIES: ${enemies.length}`, 20, CANVAS_HEIGHT - 20);
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      ctx.fillStyle = '#ff0000';
+      ctx.font = 'bold 64px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('DEFEATED', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 80);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '32px Arial';
+      ctx.fillText(`Kills: ${gameState.kills}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 20);
+
+      ctx.font = '24px Arial';
+      const mins = Math.floor(gameState.elapsed / 60);
+      const secs = Math.floor(gameState.elapsed % 60);
+      ctx.fillText(`Survived: ${mins}m ${secs}s`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 70);
+
+      ctx.font = '16px Arial';
+      ctx.fillStyle = '#cccccc';
+      ctx.fillText('Reload to play again', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 140);
+    }
+
+    // ============================================================================
+    // GAME LOOP
+    // ============================================================================
+
+    let lastTime = Date.now();
+    let accumulator = 0;
+    let autoplayDelayRemaining = 1; // Auto-start after 1 second if autoplay enabled
+
+    function gameLoop() {
+      const now = Date.now();
+      const deltaTime = (now - lastTime) / 1000;
+      lastTime = now;
+      accumulator += deltaTime;
+
+      // Limit delta time to prevent spiral of death
+      const maxDelta = 0.1;
+      if (accumulator > maxDelta) {
+        accumulator = maxDelta;
+      }
+
+      // Fixed timestep update
+      while (accumulator >= FIXED_DT) {
+        // Autoplay auto-start on title screen
+        if (gameState.mode === 'title' && AUTO_PLAY) {
+          autoplayDelayRemaining -= FIXED_DT;
+          if (autoplayDelayRemaining <= 0) {
+            inputManager.startGame();
+          }
+        }
+
+        if (gameState.mode === 'running') {
+          // Update player
+          player.update(FIXED_DT);
+
+          // Fire weapons
+          fireWeapon('Baseball bat');
+
+          // Update enemies
+          for (const enemy of enemies) {
+            enemy.update(FIXED_DT);
+          }
+
+          // Update swings
+          for (const swing of batSwings) {
+            swing.update(FIXED_DT);
+          }
+
+          // Collision detection
+          updateCollisions();
+
+          // Remove dead enemies
+          for (let i = enemies.length - 1; i >= 0; i--) {
+            if (enemies[i].hp <= 0) {
+              enemies.splice(i, 1);
+              gameState.kills++;
+            }
+          }
+
+          // Spawn enemies in waves (increasing difficulty)
+          spawnTimer += FIXED_DT;
+          const baseSpawnInterval = Math.max(0.5, 2 - (gameState.level - 1) * 0.08);
+          const spawnCount = Math.floor(1 + gameState.level * 0.5);
+
+          if (spawnTimer >= baseSpawnInterval) {
+            spawnEnemyWave(spawnCount);
+            spawnTimer = 0;
+          }
+
+          // Level progression (every 30 seconds)
+          const nextLevelTime = gameState.level * 30;
+          if (gameState.elapsed < nextLevelTime && gameState.elapsed + FIXED_DT >= nextLevelTime) {
+            gameState.level++;
+          }
+
+          // Increment elapsed time
+          gameState.elapsed += FIXED_DT;
+
+          // Update game state
+          gameState.enemies = enemies.length;
+          gameState.player = { x: player.x, y: player.y };
+          gameState.alive = player.hp > 0;
+          gameState.audio.playing = audioManager.isEnabled;
+        }
+
+        accumulator -= FIXED_DT;
+      }
+
+      // Rendering
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      if (gameState.mode === 'title') {
+        drawTitleScreen();
+      } else if (gameState.mode === 'running') {
+        // Draw game world
+
+        // Draw enemies
+        for (const enemy of enemies) {
+          enemy.draw(ctx);
+        }
+
+        // Draw weapon effects
+        for (const swing of batSwings) {
+          swing.draw(ctx);
+        }
+
+        // Draw player
+        player.draw(ctx);
+
+        // Draw HUD
+        drawHUD();
+      } else if (gameState.mode === 'ended') {
+        // Draw last frame of game
+        for (const enemy of enemies) {
+          enemy.draw(ctx);
+        }
+        for (const swing of batSwings) {
+          swing.draw(ctx);
+        }
+        player.draw(ctx);
+
+        // Draw game over overlay
+        drawGameOver();
+      }
+
+      // Update state contract for external observer
+      window.__state = {
+        mode: gameState.mode,
+        alive: gameState.alive,
+        kills: gameState.kills,
+        level: gameState.level,
+        elapsed: gameState.elapsed,
+        weapons: gameState.weapons,
+        enemies: gameState.enemies,
+        player: { ...gameState.player },
+        autoplay: gameState.autoplay,
+        audio: { ...gameState.audio },
+        ended: gameState.ended
+      };
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // ============================================================================
+    // INITIALIZATION
+    // ============================================================================
+
+    window.addEventListener('load', () => {
+      inputManager.init();
+      audioManager.init();
+      gameLoop();
+    });
+
+    // Handle window resize
+    window.addEventListener('resize', () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    });
+  </script>
+</body>
+</html>

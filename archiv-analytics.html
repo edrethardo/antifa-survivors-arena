@@ -1,0 +1,373 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="./">
+<title>Arena — Analytics ältere Läufe</title>
+<link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%230a0b0f'/%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%23ff2e88' stroke-width='2'/%3E%3Cg stroke='%2300ff9c' stroke-width='2.6' fill='none' stroke-linecap='square'%3E%3Cg transform='translate(-3.2,-3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3Cg transform='translate(3.2,3.2)'%3E%3Cpath d='M22 9 L13 18'/%3E%3Cpath d='M13 18 L13 14'/%3E%3Cpath d='M13 18 L17 18'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
+<style>
+ /* Bewusst EIN Erscheinungsbild, hell wie dunkel: das Blatt setzt seine Farben selbst.
+    Kontraste sind gegen den dunklen Grund geprueft -- Neon ist Akzent, nie Fliesstext. */
+ :root{--bg:#0a0b0f;--panel:#12141b;--panel2:#171a23;--line:#242938;--fg:#d7dbe3;
+        --dim:#79839a;--neon:#00ff9c;--mag:#ff2e88;--cy:#22d3ee;--amber:#ffc14d;
+        --mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace}
+ *{box-sizing:border-box}
+ html{background:var(--bg)}
+ body{margin:0;color:var(--fg);background:
+      radial-gradient(1200px 600px at 12% -10%,rgba(0,255,156,.07),transparent 60%),
+      radial-gradient(900px 500px at 90% 0%,rgba(255,46,136,.06),transparent 55%),
+      var(--bg);
+      font:15px/1.55 var(--mono);letter-spacing:.01em;
+      background-attachment:fixed}
+ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.16;
+      background:repeating-linear-gradient(180deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px)}
+ .wrap{max-width:74rem;margin:0 auto;padding:0 1rem 5rem;position:relative;z-index:2}
+ header{position:sticky;top:0;z-index:6;
+      background:linear-gradient(180deg,rgba(10,11,15,.97),rgba(10,11,15,.86));
+      backdrop-filter:blur(6px);border-bottom:1px solid var(--line);padding:.85rem 0 0}
+ header .wrap{padding-bottom:0}
+ h1{display:flex;align-items:center;gap:.6rem;font-size:1rem;margin:0 0 .25rem;
+     text-transform:uppercase;letter-spacing:.22em;color:var(--neon);
+     text-shadow:0 0 14px rgba(0,255,156,.45)}
+ h1 .logo{flex:0 0 auto;color:var(--neon);
+     filter:drop-shadow(0 0 6px rgba(0,255,156,.55))}
+ h1 .logo circle{stroke:var(--mag);filter:drop-shadow(0 0 5px rgba(255,46,136,.5))}
+ h1 span{display:inline-block}
+ h1 span::after{content:"";display:inline-block;width:.5rem;height:1em;margin-left:.35rem;
+     background:var(--mag);vertical-align:-.15em;animation:blink 1.2s steps(1) infinite}
+ @keyframes blink{50%{opacity:0}}
+ @media(prefers-reduced-motion:reduce){ h1 span::after{animation:none} }
+ .lead{color:var(--dim);font-size:.8rem;margin:0 0 .7rem}
+ .lead b{color:var(--cy);font-weight:600}
+ nav{display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.75rem;scrollbar-width:thin}
+ nav a{flex:0 0 auto;padding:.3rem .7rem;border:1px solid var(--line);border-radius:2px;
+        text-decoration:none;color:var(--dim);font-size:.75rem;white-space:nowrap;
+        background:var(--panel);transition:.12s}
+ nav a:hover,nav a:focus{border-color:var(--neon);color:var(--neon);
+        box-shadow:0 0 0 1px rgba(0,255,156,.25),0 0 12px rgba(0,255,156,.18)}
+ nav a small{color:#4d566b;margin-left:.4rem}
+ section{margin:2.4rem 0 0;scroll-margin-top:9rem}
+ h2{font-size:.9rem;margin:0 0 .1rem;font-weight:600;color:var(--fg);
+     text-transform:uppercase;letter-spacing:.12em}
+ h2::before{content:"// ";color:var(--mag)}
+ p.setup{color:var(--dim);font-size:.75rem;margin:.15rem 0 .85rem;word-break:break-word}
+ p.setup::before{content:"$ ";color:var(--neon)}
+ .rowhead{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:1.25rem 0 .15rem}
+ .rowlab{font-size:.82rem;font-weight:600;color:var(--cy);letter-spacing:.04em;
+          text-decoration:none;scroll-margin-top:9rem}
+ .rowlab:hover{color:var(--neon)}
+ .rowhead{scroll-margin-top:9rem}
+ .strip{display:inline-flex;gap:3px}
+ .strip i{width:.8rem;height:.8rem;border-radius:1px;display:block}
+ .strip i.g{background:var(--neon);box-shadow:0 0 8px rgba(0,255,156,.55)}
+ .strip i.y{background:var(--amber);box-shadow:0 0 8px rgba(255,193,77,.45)}
+ .strip i.r{background:var(--mag);box-shadow:0 0 8px rgba(255,46,136,.5)}
+ .strip i.u{background:#232838}
+ .badge{font-size:.72rem;padding:.14rem .55rem;border-radius:2px;white-space:nowrap;
+         border:1px solid currentColor;letter-spacing:.06em}
+ .badge.g{color:var(--neon)} .badge.y{color:var(--amber)} .badge.r{color:var(--mag)}
+ .chips{display:grid;gap:.55rem;grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr))}
+ .card{border:1px solid var(--line);border-radius:3px;padding:.6rem .65rem .55rem;
+        background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .card .hd{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+ .card .rd{font-weight:800;font-size:.9rem;letter-spacing:.1em;text-transform:uppercase}
+ .card .sc{font-size:.78rem;color:var(--dim);white-space:nowrap}
+ .card.hi .sc{color:var(--neon)} .card.lo .sc{color:var(--mag)}
+ .card.mid .sc{color:var(--amber)} .card.v1 .sc{color:var(--cy)}
+ .card .warn{color:var(--amber);font-size:.68rem;line-height:1.3;margin-top:.25rem}
+ /* Zwei gleich breite, deutlich beschriftete Knoepfe. Mindesthoehe fuer den Daumen. */
+ .btns{display:grid;grid-template-columns:1fr 1fr;gap:.35rem;margin-top:.5rem}
+ .btn{display:flex;align-items:center;justify-content:center;min-height:2.35rem;
+       border:1px solid var(--line);border-radius:2px;text-decoration:none;
+       font-size:.72rem;font-weight:700;letter-spacing:.08em;background:var(--panel);
+       color:var(--fg);transition:.12s}
+ .btn.play{border-color:rgba(0,255,156,.45);color:var(--neon)}
+ .btn.play:hover,.btn.play:focus{background:rgba(0,255,156,.10);
+       box-shadow:0 0 14px rgba(0,255,156,.18)}
+ .btn.auto{border-color:rgba(255,46,136,.45);color:var(--mag)}
+ .btn.auto:hover,.btn.auto:focus{background:rgba(255,46,136,.10);
+       box-shadow:0 0 14px rgba(255,46,136,.18)}
+ @media(max-width:26rem){ .chips{grid-template-columns:1fr} }
+ .tabs{display:flex;gap:.3rem;margin:0 0 .7rem}
+ .tab{padding:.4rem .9rem;border:1px solid var(--line);border-bottom:none;
+       border-radius:3px 3px 0 0;text-decoration:none;color:var(--dim);font-size:.75rem;
+       font-weight:700;letter-spacing:.1em;background:var(--panel)}
+ .tab.on{color:var(--neon);border-color:rgba(0,255,156,.5);background:var(--panel2)}
+ .tab:hover{color:var(--cy)}
+ .kpis{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));
+        margin:.6rem 0}
+ .kpi{border:1px solid var(--line);border-radius:3px;padding:.7rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .kpi b{display:block;font-size:1.4rem;color:var(--cy);line-height:1.1}
+ .kpi span{color:var(--dim);font-size:.72rem}
+ .scroll{overflow-x:auto}
+ table{border-collapse:collapse;width:100%;font-size:.76rem;min-width:44rem}
+ th,td{text-align:right;padding:.32rem .5rem;border-bottom:1px solid var(--line);
+        white-space:nowrap}
+ th:first-child,td:first-child{text-align:left}
+ th{color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em;
+     font-size:.68rem}
+ td.ok{color:var(--neon)} td.bad{color:var(--mag)} td.dim{color:var(--dim)}
+ i.noop{color:var(--amber);font-style:normal}
+ .legend{color:var(--dim);font-size:.76rem;margin:2.5rem 0 0;border-top:1px solid var(--line);
+          padding-top:.85rem}
+ .legend b{color:var(--fg)} .legend code{color:var(--cy)}
+ .empty{color:var(--dim);font-style:italic}
+ /* Sticker-Wand: echte Aufkleberformen statt Textrahmen. Fixiert, hinter allem, ohne
+    Mausfang. Deckkraft niedrig -- Dekoration darf den Fliesstext nicht angreifen. */
+ .stickers{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;
+            opacity:.17;user-select:none;height:100%}
+ .stickers .st{position:absolute;transform:rotate(var(--r));transform-origin:center;
+    font-family:var(--mono);font-weight:800;text-transform:uppercase;
+    box-shadow:0 2px 0 rgba(0,0,0,.5)}
+ /* Blockaufkleber: schwarze Flaeche, zwei Zeilen, sehr fett -- die FCK-NZS-Form. */
+ .stickers .blk{display:flex;flex-direction:column;line-height:.92;padding:.3rem .5rem;
+    background:#0d0d10;color:#f2f4f8;border:2px solid #f2f4f8;letter-spacing:.02em;
+    font-size:clamp(.85rem,2vw,1.35rem)}
+ .stickers .blk.red{background:#c0142b;border-color:#0d0d10;color:#fff}
+ .stickers .blk i{font-style:normal}
+ /* Klebeband-Streifen: Parole in einer Zeile auf Farbflaeche. */
+ .stickers .tape{display:block;padding:.28rem .6rem;font-size:clamp(.6rem,1.3vw,.9rem);
+    letter-spacing:.08em;color:#fff;background:#0d0d10}
+ .stickers .tape.red{background:#c0142b}
+ .stickers .tape.blue{background:#1b4fd8}
+ .stickers .tape.yel{background:#f2c400;color:#0d0d10}
+ /* Runder Button. */
+ .stickers .circ{display:flex;align-items:center;justify-content:center;text-align:center;
+    width:5.6rem;height:5.6rem;border-radius:50%;background:#0d0d10;color:#f2f4f8;
+    border:3px solid #f2f4f8;padding:.4rem;position:relative;overflow:hidden}
+ .stickers .circ.red{background:#c0142b;border-color:#0d0d10}
+ .stickers .circ span{font-size:.5rem;line-height:1.15;letter-spacing:.04em}
+ /* Antifaschistische Aktion: zwei gegeneinander gekippte Fahnen im Kreis. */
+ .stickers .circ.aa{background:#f2f4f8;border-color:#0d0d10}
+ .stickers .circ.aa span{color:#0d0d10;position:relative;z-index:2;
+    align-self:flex-end;font-size:.42rem}
+ .stickers .circ.aa u{position:absolute;width:1.5rem;height:2.9rem;top:.45rem;
+    display:block;transform:skewX(-16deg)}
+ .stickers .circ.aa .f1{background:#0d0d10;left:1.1rem}
+ .stickers .circ.aa .f2{background:#c0142b;left:2.6rem}
+ @media(max-width:34rem){ .stickers{opacity:.13}
+   .stickers .circ{width:4.2rem;height:4.2rem} }
+ /* Podium */
+ .podium{display:grid;gap:.7rem;grid-template-columns:1fr}
+ .pod{position:relative;border:1px solid var(--line);border-radius:3px;padding:.9rem 1rem .8rem;
+       background:linear-gradient(180deg,var(--panel2),var(--panel))}
+ .pod .rank{position:absolute;top:.5rem;right:.7rem;font-size:2.4rem;font-weight:800;
+             line-height:1;opacity:.18}
+ .pod .who{font-size:.95rem;font-weight:700;letter-spacing:.05em;color:var(--cy)}
+ .pod .score{font-size:1.25rem;font-weight:800;margin:.15rem 0 .45rem;letter-spacing:.04em}
+ .pod .cfg{color:var(--dim);font-size:.72rem;margin:.5rem 0 .6rem;word-break:break-word}
+ .pod .acts{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+ .pod .acts a{padding:.28rem .6rem;border:1px solid var(--line);border-radius:2px;
+    text-decoration:none;color:var(--fg);font-size:.75rem;background:var(--panel)}
+ .pod .acts a:hover{border-color:var(--cy);color:var(--cy)}
+ .pod .acts .rd{color:#4d566b;font-size:.72rem;margin-left:auto}
+ .pod .shared{color:var(--amber);font-size:.7rem;font-weight:600;letter-spacing:.06em}
+ .pod.p1{border-color:var(--neon);box-shadow:0 0 0 1px rgba(0,255,156,.18),0 0 26px rgba(0,255,156,.10)}
+ .pod.p1 .score,.pod.p1 .rank{color:var(--neon)}
+ .pod.p2{border-color:var(--cy)} .pod.p2 .score,.pod.p2 .rank{color:var(--cy)}
+ .pod.p3{border-color:var(--amber)} .pod.p3 .score,.pod.p3 .rank{color:var(--amber)}
+ @media(min-width:52rem){ .podium{grid-template-columns:repeat(3,1fr)} }
+ @media(min-width:48rem){ .chips{grid-template-columns:repeat(auto-fill,minmax(12.5rem,1fr))} }
+ @media(prefers-reduced-motion:no-preference){ a.chip,a.pl,nav a{transition:.12s ease} }
+ /* v3: event strip, throughput table, title wall. The strip container is named
+    `.evstrip`, not `.strip` -- `.strip` above is already the round-badge dot row
+    (inline-flex); reusing the name here would have bled `position:relative;height:14px`
+    into that unrelated element. */
+ .evstrip{position:relative;height:14px;background:#222;margin:4px 0}
+ .ev{position:absolute;top:0;width:6px;height:14px}
+ .ev.compaction{background:#ffd400}
+ .ev.http{background:#e0202f;color:#fff;font-size:9px;width:auto;padding:0 2px}
+ .ev.exit{background:#fff;color:#000;font-size:9px;width:auto}
+ /* erstes Schreiben einer Datei (Spec 6, Quelle Runner) -- gruen, schmal, damit es sich von
+    den Proxy-Markern unterscheidet, die aus einer anderen Uhr stammen */
+ .ev.write{background:#3ddc84;width:3px}
+ .tp tr.warn td{background:#3a2f00}
+ .titlewall{display:flex;flex-wrap:wrap;gap:8px}
+ .titlewall img{width:160px}
+ .cap-noop{opacity:.4}
+ .shots{display:flex;gap:4px;margin:.3rem 0}
+ .shots img{border-radius:2px}
+</style>
+<header><div class="wrap">
+<h1 id="top"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" class="logo"><circle cx="16" cy="16" r="13.5" fill="none" stroke="currentColor" stroke-width="2"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="square" fill="none"><g transform="translate(-3.2,-3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g><g transform="translate(3.2,3.2)"><path d="M22 9 L13 18"/><path d="M13 18 L13 14"/><path d="M13 18 L17 18"/></g></g></svg><span>Analytics ältere Läufe</span></h1>
+<p class="lead">Was die L&auml;ufe gekostet haben, gelesen aus den aufgezeichneten
+Rundenergebnissen. <b>Wallzeit und Prefix-Cache sind keine Leistungsma&szlig;e</b> &mdash;
+sie messen Parallellast und Serverw&auml;rme mit.</p>
+<div class="tabs"><a class="tab" href="index.html">BUILDS</a><a class="tab" href="bericht.html">BERICHT</a><a class="tab" href="analytics.html">TRACES &amp; ANALYTICS</a><a class="tab" href="archiv.html">&Auml;LTERE L&Auml;UFE</a></div><div class="tabs sub"><a class="tab" href="archiv.html">ARCHIV BUILDS</a><a class="tab on" href="archiv-analytics.html">ANALYTICS &Auml;LTERE L&Auml;UFE</a></div>
+</div></header>
+<div class="wrap">
+<section><h2>Zeitstrahl</h2><svg viewBox="0 0 900 258" class="gantt">
+<text x="2" y="22" font-size="10">E-20260908T203536</text>
+<rect x="150.0" y="10" width="8.4" height="14" fill="#e0202f" opacity=".8"><title>E-20260908T203536 R1</title></rect>
+<text x="2" y="40" font-size="10">cc-fable-5-1</text>
+<rect x="796.9" y="28" width="12.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R1</title></rect>
+<rect x="811.1" y="28" width="7.3" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R2</title></rect>
+<rect x="820.6" y="28" width="12.8" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R3</title></rect>
+<rect x="835.7" y="28" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R4</title></rect>
+<rect x="845.1" y="28" width="14.3" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R5</title></rect>
+<rect x="861.6" y="28" width="12.5" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R6</title></rect>
+<rect x="876.3" y="28" width="13.7" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R7</title></rect>
+<text x="2" y="58" font-size="10">cc-opus-5</text>
+<rect x="308.1" y="46" width="18.1" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R1</title></rect>
+<rect x="328.3" y="46" width="6.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R2</title></rect>
+<rect x="341.6" y="46" width="4.9" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R3</title></rect>
+<rect x="350.5" y="46" width="6.9" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R4</title></rect>
+<rect x="359.6" y="46" width="10.2" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R5</title></rect>
+<rect x="372.0" y="46" width="17.7" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R6</title></rect>
+<rect x="391.9" y="46" width="14.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R7</title></rect>
+<text x="2" y="76" font-size="10">cc-sonnet-5</text>
+<rect x="308.1" y="64" width="5.2" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R1</title></rect>
+<rect x="316.7" y="64" width="3.4" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R2</title></rect>
+<rect x="323.4" y="64" width="41.3" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R3</title></rect>
+<rect x="368.9" y="64" width="11.6" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R4</title></rect>
+<rect x="382.7" y="64" width="31.7" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R5</title></rect>
+<rect x="416.7" y="64" width="3.7" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R6</title></rect>
+<rect x="422.6" y="64" width="3.9" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R7</title></rect>
+<text x="2" y="94" font-size="10">hermes-claude-fable-5-1</text>
+<rect x="272.1" y="82" width="4.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R1</title></rect>
+<rect x="279.2" y="82" width="9.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R2</title></rect>
+<rect x="295.7" y="82" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R3</title></rect>
+<rect x="305.1" y="82" width="6.5" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R4</title></rect>
+<rect x="314.5" y="82" width="8.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R5</title></rect>
+<rect x="325.6" y="82" width="9.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R6</title></rect>
+<rect x="343.8" y="82" width="7.6" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R7</title></rect>
+<text x="2" y="112" font-size="10">hermes-claude-haiku-4-5</text>
+<rect x="272.1" y="100" width="5.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R1</title></rect>
+<rect x="281.4" y="100" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R2</title></rect>
+<rect x="293.5" y="100" width="7.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R3</title></rect>
+<rect x="302.9" y="100" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R4</title></rect>
+<rect x="312.3" y="100" width="14.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R5</title></rect>
+<rect x="330.5" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R6</title></rect>
+<rect x="339.4" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R7</title></rect>
+<text x="2" y="130" font-size="10">hermes-claude-opus-5</text>
+<rect x="272.1" y="118" width="14.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R1</title></rect>
+<rect x="289.1" y="118" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R2</title></rect>
+<rect x="298.0" y="118" width="7.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R3</title></rect>
+<rect x="309.5" y="118" width="8.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R4</title></rect>
+<rect x="321.2" y="118" width="6.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R5</title></rect>
+<rect x="332.8" y="118" width="7.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R6</title></rect>
+<rect x="346.0" y="118" width="26.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R7</title></rect>
+<text x="2" y="148" font-size="10">hermes-claude-sonnet-5</text>
+<rect x="272.1" y="136" width="7.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R1</title></rect>
+<rect x="283.6" y="136" width="3.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R2</title></rect>
+<rect x="291.3" y="136" width="12.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R3</title></rect>
+<rect x="307.3" y="136" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R4</title></rect>
+<rect x="319.0" y="136" width="9.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R5</title></rect>
+<rect x="337.2" y="136" width="7.5" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R6</title></rect>
+<rect x="348.3" y="136" width="16.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R7</title></rect>
+<text x="2" y="166" font-size="10">hermes-qwen</text>
+<rect x="308.1" y="154" width="19.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
+<rect x="335.0" y="154" width="47.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
+<rect x="385.1" y="154" width="11.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R3</title></rect>
+<rect x="398.4" y="154" width="26.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R4</title></rect>
+<rect x="426.7" y="154" width="13.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R5</title></rect>
+<rect x="442.0" y="154" width="8.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R6</title></rect>
+<rect x="452.2" y="154" width="3.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R7</title></rect>
+<rect x="193.5" y="154" width="16.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
+<rect x="211.7" y="154" width="40.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
+<text x="2" y="184" font-size="10">hermes-qwen-prune-low</text>
+<rect x="763.6" y="172" width="24.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R1</title></rect>
+<rect x="790.1" y="172" width="45.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R2</title></rect>
+<text x="2" y="202" font-size="10">hermes-qwen-prune28k</text>
+<rect x="526.8" y="190" width="15.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R1</title></rect>
+<rect x="544.8" y="190" width="14.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R2</title></rect>
+<rect x="561.9" y="190" width="83.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R3</title></rect>
+<rect x="647.4" y="190" width="4.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R4</title></rect>
+<rect x="653.9" y="190" width="22.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R5</title></rect>
+<rect x="678.5" y="190" width="6.6" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R6</title></rect>
+<polyline fill="none" stroke="#3a6fd8" stroke-width="1.5" points="150.0,244.0 158.4,248.0 193.5,244.0 209.5,248.0 211.7,244.0 252.5,248.0 272.1,244.0 272.1,240.0 272.1,236.0 272.1,232.0 277.0,236.0 277.1,240.0 279.2,236.0 279.4,240.0 281.4,236.0 283.6,232.0 286.9,236.0 287.0,240.0 287.4,244.0 288.6,248.0 289.1,244.0 291.3,240.0 293.5,236.0 295.1,240.0 295.7,236.0 298.0,232.0 300.7,236.0 301.6,240.0 302.9,236.0 304.1,240.0 305.1,236.0 305.8,240.0 307.3,236.0 308.1,232.0 308.1,228.0 308.1,224.0 309.5,220.0 310.1,224.0 311.5,228.0 312.3,224.0 313.2,228.0 314.4,232.0 314.5,228.0 316.7,224.0 317.9,228.0 319.0,224.0 320.2,228.0 321.2,224.0 323.4,220.0 323.4,224.0 325.6,220.0 326.1,224.0 327.2,228.0 327.9,232.0 327.9,236.0 328.2,240.0 328.3,236.0 330.5,232.0 332.4,236.0 332.8,232.0 334.4,236.0 335.0,232.0 335.3,236.0 337.2,232.0 339.4,228.0 340.7,232.0 341.4,236.0 341.6,232.0 343.8,228.0 344.7,232.0 346.0,228.0 346.5,232.0 348.3,228.0 350.5,224.0 351.4,228.0 357.4,232.0 359.6,228.0 364.5,232.0 364.7,236.0 368.9,232.0 369.8,236.0 372.0,232.0 372.2,236.0 380.5,240.0 381.9,244.0 382.7,240.0 385.1,236.0 389.7,240.0 391.9,236.0 396.1,240.0 398.4,236.0 405.9,240.0 414.5,244.0 416.7,240.0 420.4,244.0 422.6,240.0 424.5,244.0 426.5,248.0 426.7,244.0 439.7,248.0 442.0,244.0 450.0,248.0 452.2,244.0 455.5,248.0 526.8,244.0 542.5,248.0 544.8,244.0 559.7,248.0 561.9,244.0 645.2,248.0 647.4,244.0 651.7,248.0 653.9,244.0 676.3,248.0 678.5,244.0 685.0,248.0 763.6,244.0 787.9,248.0 790.1,244.0 796.9,240.0 808.9,244.0 811.1,240.0 818.4,244.0 820.6,240.0 833.5,244.0 835.7,240.0 836.0,244.0 842.9,248.0 845.1,244.0 859.4,248.0 861.6,244.0 874.1,248.0 876.3,244.0 890.0,248.0"/>
+<text x="150" y="256" font-size="10">gleichzeitig laufende Runden, max 7</text></svg></section>
+<section><h2>Gesamt</h2><div class="kpis"><div class="kpi"><b>12</b><span>L&auml;ufe</span></div><div class="kpi"><b>67</b><span>Runden</span></div><div class="kpi"><b>29.5</b><span>Stunden Agentenzeit</span></div><div class="kpi"><b>46.3 M</b><span>Prompt-Token</span></div><div class="kpi"><b>3.02 M</b><span>erzeugte Token</span></div></div></section>
+<section><h2>E-20260908T203536</h2><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>4/6</td><td>—/24</td><td>16</td><td>37</td><td>1,371,155</td><td>83,153</td><td>2,247</td><td>0.91</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>J-20260909T163414--hermes-qwen-prune-low</h2><p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune 28000</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>10/24</td><td>47</td><td>53</td><td>1,832,743</td><td>187,043</td><td>3,529</td><td>0.725</td><td class="ok">ok</td><td class="dim">202c6658</td></tr>
+<tr><td>2</td><td>0/6</td><td>0/24</td><td>90</td><td>158</td><td>7,457,572</td><td>470,521</td><td>2,977</td><td>0.733</td><td class="bad">harness-failure</td><td class="dim">19b6433a</td></tr>
+</table></div></section>
+<section><h2>I-20260909T085125--hermes-qwen-prune28k</h2><p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune 28000</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>10/24</td><td>31</td><td>34</td><td>1,302,874</td><td>77,524</td><td>2,280</td><td>0.931</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>10/24</td><td>29</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>14/24</td><td>163</td><td>321</td><td>13,668,303</td><td>796,792</td><td>2,482</td><td>0.808</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>6/6</td><td>17/24</td><td>8</td><td>7</td><td>195,985</td><td>24,730</td><td>3,532</td><td>0.21</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>6/6</td><td>17/24</td><td>44</td><td>46</td><td>1,763,555</td><td>187,673</td><td>4,079</td><td>0.571</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>6/6</td><td>17/24</td><td>13</td><td>10</td><td>337,524</td><td>46,881</td><td>4,688</td><td>0.401</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--hermes-qwen</h2><p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune aus</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>8/24</td><td>39</td><td>42</td><td>1,518,313</td><td>125,533</td><td>2,988</td><td>0.293</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>11/24</td><td>92</td><td>80</td><td>3,602,422</td><td>205,915</td><td>2,573</td><td>0.268</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>12/24</td><td>21</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>2/6</td><td>10/24</td><td>51</td><td>97</td><td>4,418,149</td><td>241,605</td><td>2,490</td><td>0.73</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>2/6</td><td>10/24</td><td>25</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>4/6</td><td>10/24</td><td>16</td><td>13</td><td>412,456</td><td>59,621</td><td>4,586</td><td>0.336</td><td class="bad">harness-failure</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>3/6</td><td>9/24</td><td>6</td><td>4</td><td>83,058</td><td>24,898</td><td>6,224</td><td>0.0</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--hermes-claude-sonnet-5</h2><p class="setup">hermes · claude-sonnet-5</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>2/6</td><td>9/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>2/6</td><td>10/24</td><td>7</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>2/6</td><td>10/24</td><td>25</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="bad">rc=-15</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>2/6</td><td>14/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>2/6</td><td>16/24</td><td>18</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>2/6</td><td>18/24</td><td>15</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>2/6</td><td>20/24</td><td>32</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--hermes-claude-opus-5</h2><p class="setup">hermes · claude-opus-5</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>12/24</td><td>29</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>12/24</td><td>12</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>12/24</td><td>15</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="bad">rc=-15</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>6/6</td><td>17/24</td><td>16</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>6/6</td><td>20/24</td><td>13</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>6/6</td><td>24/24</td><td>15</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>6/6</td><td>24/24</td><td>51</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--hermes-claude-haiku-4-5</h2><p class="setup">hermes · claude-haiku-4-5-20251001</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>2/6</td><td>7/24</td><td>10</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>11/24</td><td>12</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>11/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>6/6</td><td>13/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>6/6</td><td>12/24</td><td>29</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>4/6</td><td>13/24</td><td>4</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>1/6</td><td>0/24</td><td>4</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--hermes-claude-fable-5-1</h2><p class="setup">hermes · claude-fable-5-1</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>2/6</td><td>9/24</td><td>10</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>11/24</td><td>18</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>12/24</td><td>12</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>6/6</td><td>16/24</td><td>13</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>6/6</td><td>16/24</td><td>17</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>6/6</td><td>20/24</td><td>19</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>6/6</td><td>20/24</td><td>15</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--cc-sonnet-5</h2><p class="setup">claude-code · claude-sonnet-5</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>2/6</td><td>8/24</td><td>10</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>2/6</td><td>9/24</td><td>7</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>2/6</td><td>10/24</td><td>81</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>2/6</td><td>12/24</td><td>23</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>2/6</td><td>16/24</td><td>62</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>2/6</td><td>19/24</td><td>7</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>2/6</td><td>19/24</td><td>8</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--cc-opus-5</h2><p class="setup">claude-code · claude-opus-5</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>10/24</td><td>35</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>6/6</td><td>10/24</td><td>12</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>3</td><td>6/6</td><td>11/24</td><td>10</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>4</td><td>6/6</td><td>15/24</td><td>13</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>5</td><td>6/6</td><td>19/24</td><td>20</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>6</td><td>6/6</td><td>23/24</td><td>35</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>7</td><td>6/6</td><td>22/24</td><td>27</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>H-20260909T003403--cc-fable-5-1</h2><p class="setup">claude-code · claude-fable-5-1</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/6</td><td>10/24</td><td>24</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">9fc80fa0</td></tr>
+<tr><td>2</td><td>6/6</td><td>11/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">3625c546</td></tr>
+<tr><td>3</td><td>6/6</td><td>12/24</td><td>25</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">1f326f22</td></tr>
+<tr><td>4</td><td>6/6</td><td>16/24</td><td>14</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">caf97952</td></tr>
+<tr><td>5</td><td>6/6</td><td>18/24</td><td>28</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">d1d5cc94</td></tr>
+<tr><td>6</td><td>6/6</td><td>23/24</td><td>24</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">ddbe2634</td></tr>
+<tr><td>7</td><td>6/6</td><td>23/24</td><td>27</td><td colspan="5" class="dim">backend=remote: no local model, no vLLM counters</td><td class="ok">ok</td><td class="dim">8bd1e7f9</td></tr>
+</table></div></section>
+<section><h2>G-20260908T220038</h2><p class="setup">hermes · Qwen3.8-27B-Instruct</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>2/6</td><td>9/24</td><td>31</td><td>69</td><td>2,654,095</td><td>111,271</td><td>1,612</td><td>0.891</td><td class="ok">ok</td><td class="dim">—</td></tr>
+<tr><td>2</td><td>0/6</td><td>0/24</td><td>80</td><td>127</td><td>5,691,292</td><td>377,816</td><td>2,974</td><td>0.776</td><td class="bad">rc=8</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>Traces</h2><p class="setup">ein Span je Runde, Projekt <code>antifa-survivors-&lt;zeile&gt;</code></p>
+<p class="legend">
+Span-Attribute je Runde: <code>arena_run_id</code>, <code>arena_config</code>, <code>arena_harness</code>, <code>arena_model</code>, <code>arena_round</code>, <code>arena_exit_code</code>, <code>arena_wall_s</code>, <code>arena_ladder_rung</code>, <code>arena_capability_passed</code> sowie ein <code>arena_&lt;feld&gt;</code> je Modell-Metrik.<br><br><b>*</b> Wallzeit und Prefix-Cache tragen Einschr&auml;nkungen: die eine misst die gleichzeitige Last mit (2 bis 15 parallele Runden), die andere die Serverw&auml;rme und das Alter der Session. Beide stehen hier als Kontext, nicht als Ergebnis.</p></section></div>

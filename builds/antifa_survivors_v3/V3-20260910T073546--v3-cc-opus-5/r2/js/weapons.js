@@ -1,0 +1,439 @@
+/* weapons.js -- generic weapon runtime.
+ *
+ * A weapon instance is {id, def, level, cd}. Every frame the runtime ticks the
+ * cooldown and, when it expires, calls the ONE function registered for the
+ * weapon's `family`. Families are the VS function families (whip, magic wand,
+ * cross, bible, garlic, ...); the twelve weapons are data rows on top of them.
+ */
+(function (root) {
+  'use strict';
+
+  var U = root.U, CONFIG = root.CONFIG, Entities = root.Entities;
+
+  /* ------------------------------------------------------- stat resolution */
+  /* base stats + per-level deltas, then the player's global modifiers */
+  function resolve(g, inst) {
+    var st = {};
+    var b = inst.def.base, k;
+    for (k in b) st[k] = b[k];
+    var lv = inst.def.levels || [];
+    for (var i = 0; i < inst.level - 1 && i < lv.length; i++) {
+      var row = lv[i];
+      for (k in row) {
+        if (k === 'desc' || k === 'name') continue;
+        st[k] = (st[k] || 0) + row[k];
+      }
+    }
+    var m = g.player.mods;
+    st.damage = (st.damage || 0) * m.damage * m.might;
+    st.cooldown = Math.max(0.08, (st.cooldown || 1) * m.cooldown);
+    st.area = (st.area || 0) * m.area;
+    if (st.speed) st.speed *= m.speed;
+    if (st.duration) st.duration *= m.duration;
+    st.amount = (st.amount || 1) + (m.amount || 0);
+    return st;
+  }
+
+  /* ---------------------------------------------------------- hit helpers */
+
+  /* every live enemy inside a cone at (ox,oy) facing `ang`, half-width arc/2 */
+  function enemiesInCone(g, ox, oy, radius, ang, arc, out) {
+    out.length = 0;
+    var cand = g.enemyGrid.query(ox, oy, radius + 24, g._scratch);
+    var half = arc * 0.5;
+    for (var i = 0; i < cand.length; i++) {
+      var e = cand[i];
+      if (e.dead) continue;
+      var dx = e.x - ox, dy = e.y - oy;
+      var d = U.len(dx, dy);
+      if (d > radius + e.radius) continue;
+      if (d > e.radius * 0.9) {
+        var a = Math.atan2(dy, dx);
+        if (Math.abs(U.angDiff(a, ang)) > half) continue;
+      }
+      out.push(e);
+    }
+    return out;
+  }
+
+  /* nearest live enemy within `radius`, or null */
+  function nearestEnemy(g, ox, oy, radius) {
+    var cand = g.enemyGrid.query(ox, oy, radius, g._scratch);
+    var best = null, bd = radius * radius;
+    for (var i = 0; i < cand.length; i++) {
+      var e = cand[i];
+      if (e.dead) continue;
+      var d2 = U.dist2(e.x, e.y, ox, oy);
+      if (d2 < bd) { bd = d2; best = e; }
+    }
+    return best;
+  }
+
+  /* every live enemy whose body overlaps a circle */
+  function enemiesInCircle(g, ox, oy, radius, out) {
+    out.length = 0;
+    var cand = g.enemyGrid.query(ox, oy, radius + 24, g._scratch);
+    for (var i = 0; i < cand.length; i++) {
+      var e = cand[i];
+      if (e.dead) continue;
+      if (U.dist2(e.x, e.y, ox, oy) <= (radius + e.radius) * (radius + e.radius)) out.push(e);
+    }
+    return out;
+  }
+
+  /* ------------------------------------------------------------ aiming */
+  /* Weapons declare `aim` as data; every family routes through this table, so
+     a new weapon picks a targeting rule without touching family code. */
+  var AIM = {
+    facing: function (g) {
+      var f = g.player.facing;
+      return Math.atan2(f.y, f.x);
+    },
+    /* toward the closest enemy in range -- falls back to facing when alone */
+    nearest: function (g, st) {
+      var p = g.player;
+      var e = nearestEnemy(g, p.x, p.y, (st.area || 100) * 1.9 + 40);
+      if (!e) return AIM.facing(g);
+      return Math.atan2(e.y - p.y, e.x - p.x);
+    },
+    random: function (g) { return g.rng() * U.TAU; }
+  };
+
+  function aimAngle(g, st) {
+    return (AIM[st.aim] || AIM.facing)(g, st);
+  }
+
+  /* ------------------------------------------------------------- families */
+
+  var FAMILIES = {
+
+    /* Whip family -- Baseball bat. A melee arc with knockback, aimed by the
+       weapon's own `aim` rule. Extra `amount` covers the opposite side,
+       VS-style, slightly staggered so the swings read as separate hits. */
+    melee_arc: function (g, inst, st) {
+      for (var i = 0; i < st.amount; i++) {
+        (function (n) {
+          g.after(n * 0.12, function () {
+            if (g.mode !== 'running') return;
+            var ang = aimAngle(g, st);
+            /* odd swings cover the other side */
+            if (n % 2 === 1) ang += Math.PI;
+            swing(g, inst, st, ang);
+          });
+        })(i);
+      }
+    },
+
+    /* Magic-wand family -- Brick. Throws `amount` projectiles that fly in a
+       straight line and break after `pierce` bodies. Each one re-aims when it
+       leaves, so a volley spreads itself over the crowd. */
+    projectile: function (g, inst, st) {
+      for (var i = 0; i < st.amount; i++) {
+        (function (n) {
+          g.after(n * 0.09, function () {
+            if (g.mode !== 'running') return;
+            var p = g.player;
+            /* successive bricks pick successively-further targets */
+            var e = nthEnemy(g, p.x, p.y, 900, n);
+            var ang = e ? Math.atan2(e.y - p.y, e.x - p.x) : aimAngle(g, st);
+            ang += (g.rng() - 0.5) * (st.spread || 0);
+            g.effects.push({
+              type: 'shot', wid: inst.id,
+              x: p.x, y: p.y,
+              vx: Math.cos(ang) * st.speed, vy: Math.sin(ang) * st.speed,
+              ang: ang, spin: (g.rng() < 0.5 ? -1 : 1) * (6 + g.rng() * 4),
+              r: st.area, damage: st.damage, knockback: st.knockback,
+              pierce: st.pierce, hit: {},
+              life: st.duration, max: st.duration,
+              colour: inst.def.colour, sprite: st.sprite || 'brick'
+            });
+            root.AudioSys.event('throw');
+          });
+        })(i);
+      }
+    },
+
+    /* Fire-wand family -- Molotov. Lobbed to a point on the ground (an arc, so
+       it passes over the front rank) and shatters into a burning pool that
+       ticks damage to everything standing in it. */
+    lob: function (g, inst, st) {
+      for (var i = 0; i < st.amount; i++) {
+        (function (n) {
+          g.after(n * 0.16, function () {
+            if (g.mode !== 'running') return;
+            var p = g.player;
+            var e = nthEnemy(g, p.x, p.y, st.range * 1.6, n);
+            var ang, dist;
+            if (e) {
+              ang = Math.atan2(e.y - p.y, e.x - p.x);
+              dist = Math.min(st.range, U.dist(e.x, e.y, p.x, p.y));
+            } else {
+              ang = aimAngle(g, st);
+              dist = st.range * 0.6;
+            }
+            ang += (g.rng() - 0.5) * (st.spread || 0);
+            if (n > 0) dist *= 0.6 + g.rng() * 0.6;
+            var tx = p.x + Math.cos(ang) * dist, ty = p.y + Math.sin(ang) * dist;
+            var flight = Math.max(0.18, dist / st.speed);
+            g.effects.push({
+              type: 'lob', wid: inst.id,
+              x: p.x, y: p.y, sx: p.x, sy: p.y, tx: tx, ty: ty,
+              t: 0, flight: flight,
+              hop: Math.min(40, 12 + dist * 0.14),   // visual arc height
+              st: st, def: inst.def,
+              life: flight, max: flight,
+              colour: inst.def.colour
+            });
+            root.AudioSys.event('throw');
+          });
+        })(i);
+      }
+    },
+
+    /* Cross family -- Chain. Whirls out to `range`, turns around and homes back
+       to the player, biting on both legs (a target can be re-hit after
+       `rehit` seconds, so the return leg counts). */
+    boomerang: function (g, inst, st) {
+      for (var i = 0; i < st.amount; i++) {
+        (function (n) {
+          g.after(n * 0.11, function () {
+            if (g.mode !== 'running') return;
+            var p = g.player;
+            var e = nthEnemy(g, p.x, p.y, 900, n);
+            var ang = e ? Math.atan2(e.y - p.y, e.x - p.x) : aimAngle(g, st);
+            if (n > 0) ang += (g.rng() - 0.5) * (st.spread || 0) * 2;
+            g.effects.push({
+              type: 'chain', wid: inst.id,
+              x: p.x, y: p.y,
+              vx: Math.cos(ang) * st.speed, vy: Math.sin(ang) * st.speed,
+              ang: ang, spin: 9,
+              r: st.area, damage: st.damage, knockback: st.knockback,
+              speed: st.speed, range: st.range, rehit: st.rehit || 0.4,
+              returning: false, travelled: 0, hit: {},
+              life: st.duration, max: st.duration,
+              colour: inst.def.colour
+            });
+            root.AudioSys.event('throw');
+          });
+        })(i);
+      }
+    }
+  };
+
+  /* the n-th closest live enemy (n=0 is nearest), or null */
+  function nthEnemy(g, ox, oy, radius, n) {
+    var cand = g.enemyGrid.query(ox, oy, radius, g._scratch);
+    var live = [];
+    for (var i = 0; i < cand.length; i++) if (!cand[i].dead) live.push(cand[i]);
+    if (!live.length) return null;
+    if (n > 0) {
+      live.sort(function (a, b) {
+        return U.dist2(a.x, a.y, ox, oy) - U.dist2(b.x, b.y, ox, oy);
+      });
+      return live[Math.min(n, live.length - 1)];
+    }
+    var best = null, bd = Infinity;
+    for (i = 0; i < live.length; i++) {
+      var d2 = U.dist2(live[i].x, live[i].y, ox, oy);
+      if (d2 < bd) { bd = d2; best = live[i]; }
+    }
+    return best;
+  }
+
+  function swing(g, inst, st, ang) {
+    var p = g.player;
+    var ox = p.x, oy = p.y;
+    var hits = enemiesInCone(g, ox, oy, st.area, ang, st.arc, []);
+    for (var i = 0; i < hits.length; i++) {
+      var e = hits[i];
+      Entities.damageEnemy(g, e, st.damage, e.x - ox, e.y - oy, st.knockback);
+    }
+    g.effects.push({
+      type: 'arc',
+      x: ox, y: oy, ang: ang, arc: st.arc, r: st.area,
+      life: st.duration, max: st.duration,
+      colour: inst.def.colour || '#ffffff',
+      hits: hits.length
+    });
+    g.shake = Math.min(6, g.shake + (hits.length ? 1.6 : 0.5));
+    root.AudioSys.event(hits.length ? 'swing_hit' : 'swing');
+  }
+
+  /* ----------------------------------------------------------- inventory */
+
+  function makeInstance(id) {
+    var def = CONFIG.weaponById[id];
+    if (!def) return null;
+    return { id: id, def: def, name: def.name, level: 1, cd: 0.25 };
+  }
+
+  function add(g, id) {
+    var inst = makeInstance(id);
+    if (!inst) return null;
+    g.weapons.push(inst);
+    return inst;
+  }
+
+  function find(g, id) {
+    for (var i = 0; i < g.weapons.length; i++) if (g.weapons[i].id === id) return g.weapons[i];
+    return null;
+  }
+
+  function update(g, dt) {
+    for (var i = 0; i < g.weapons.length; i++) {
+      var inst = g.weapons[i];
+      var st = resolve(g, inst);
+      inst.cd -= dt;
+      if (inst.cd <= 0) {
+        inst.cd += st.cooldown;
+        if (inst.cd < 0) inst.cd = st.cooldown;
+        var fam = FAMILIES[inst.def.family];
+        if (fam) fam(g, inst, st);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------- effect runtime */
+  /* Effects are the world-space half of a weapon: the thing that is out there
+     doing damage after the trigger pulled. One entry per `type`; render.js has
+     a matching draw table, so a new family needs a row here and a row there. */
+
+  var _hitBuf = [];
+
+  var EFFECTS = {
+
+    /* melee arc: pure visual, the damage already happened on the swing */
+    arc: null,
+
+    /* thrown brick: straight line, breaks after `pierce` bodies */
+    shot: function (g, f, dt) {
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.ang += f.spin * dt;
+      var hits = enemiesInCircle(g, f.x, f.y, f.r, _hitBuf);
+      for (var i = 0; i < hits.length; i++) {
+        var e = hits[i];
+        if (f.hit[e.uid]) continue;
+        f.hit[e.uid] = 1;
+        Entities.damageEnemy(g, e, f.damage, f.vx, f.vy, f.knockback);
+        root.AudioSys.event('hit');
+        f.pierce--;
+        if (f.pierce <= 0) { f.dead = true; burst(g, f, 4); return; }
+      }
+    },
+
+    /* molotov in flight: parabola to the landing point, then it becomes a pool */
+    lob: function (g, f, dt) {
+      f.t += dt;
+      var k = U.clamp(f.t / f.flight, 0, 1);
+      f.x = U.lerp(f.sx, f.tx, k);
+      f.y = U.lerp(f.sy, f.ty, k);
+      f.z = Math.sin(k * Math.PI) * f.hop;    // render lifts the bottle by this
+      if (k >= 1) {
+        f.dead = true;
+        var st = f.st;
+        /* impact damage, then the pool */
+        var hits = enemiesInCircle(g, f.x, f.y, st.area * 0.6, _hitBuf);
+        for (var i = 0; i < hits.length; i++) {
+          Entities.damageEnemy(g, hits[i], st.damage, hits[i].x - f.x, hits[i].y - f.y, st.knockback);
+        }
+        g.effects.push({
+          type: 'pool', wid: f.wid,
+          x: f.x, y: f.y, r: st.area,
+          dot: st.dot, tick: st.tick || 0.4, tcd: 0,
+          knockback: 0,
+          life: st.duration, max: st.duration,
+          seed: g.rng() * 100,
+          colour: f.colour
+        });
+        for (var k2 = 0; k2 < 8; k2++) {
+          var a = g.rng() * U.TAU, sp = 40 + g.rng() * 90;
+          g.particles.push(Entities.makeParticle(f.x, f.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.45, '#ffb03a'));
+        }
+        g.shake = Math.min(7, g.shake + 1.2);
+        root.AudioSys.event('fire');
+      }
+    },
+
+    /* burning pool: damages on a fixed tick so DPS does not depend on framerate */
+    pool: function (g, f, dt) {
+      f.tcd -= dt;
+      if (f.tcd > 0) return;
+      f.tcd += f.tick;
+      var hits = enemiesInCircle(g, f.x, f.y, f.r, _hitBuf);
+      for (var i = 0; i < hits.length; i++) {
+        Entities.damageEnemy(g, hits[i], f.dot * f.tick, 0, 0, 0);
+      }
+      if (g.rng() < 0.8) {
+        var a = g.rng() * U.TAU, rr = Math.sqrt(g.rng()) * f.r;
+        g.particles.push(Entities.makeParticle(
+          f.x + Math.cos(a) * rr, f.y + Math.sin(a) * rr, 0, -30 - g.rng() * 40, 0.5, '#ff9527'));
+      }
+    },
+
+    /* chain: out to `range`, then home back to the player, biting both legs */
+    chain: function (g, f, dt) {
+      if (!f.returning) {
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+        f.travelled += f.speed * dt;
+        if (f.travelled >= f.range) f.returning = true;
+      } else {
+        var p = g.player;
+        var dx = p.x - f.x, dy = p.y - f.y;
+        var d = U.len(dx, dy) || 1;
+        var sp = f.speed * 1.25;
+        f.x += dx / d * sp * dt;
+        f.y += dy / d * sp * dt;
+        f.vx = dx / d * sp; f.vy = dy / d * sp;
+        if (d < p.radius + f.r) { f.dead = true; return; }
+      }
+      f.ang += f.spin * dt;
+
+      var hits = enemiesInCircle(g, f.x, f.y, f.r, _hitBuf);
+      for (var i = 0; i < hits.length; i++) {
+        var e = hits[i];
+        var last = f.hit[e.uid];
+        if (last !== undefined && g.time - last < f.rehit) continue;
+        f.hit[e.uid] = g.time;
+        Entities.damageEnemy(g, e, f.damage, f.vx, f.vy, f.knockback);
+        root.AudioSys.event('hit');
+      }
+    }
+  };
+
+  function burst(g, f, n) {
+    for (var i = 0; i < n; i++) {
+      var a = g.rng() * U.TAU, sp = 50 + g.rng() * 110;
+      g.particles.push(Entities.makeParticle(f.x, f.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.3, f.colour || '#b0562f'));
+    }
+  }
+
+  function updateEffects(g, dt) {
+    for (var i = 0; i < g.effects.length; i++) {
+      var f = g.effects[i];
+      f.life -= dt;
+      if (f.life <= 0) f.dead = true;
+      var sim = EFFECTS[f.type];
+      if (sim && !f.dead) sim(g, f, dt);
+    }
+    U.compact(g.effects);
+  }
+
+  root.Weapons = {
+    FAMILIES: FAMILIES,
+    EFFECTS: EFFECTS,
+    resolve: resolve,
+    enemiesInCone: enemiesInCone,
+    enemiesInCircle: enemiesInCircle,
+    nearestEnemy: nearestEnemy,
+    nthEnemy: nthEnemy,
+    AIM: AIM,
+    aimAngle: aimAngle,
+    makeInstance: makeInstance,
+    add: add,
+    find: find,
+    update: update,
+    updateEffects: updateEffects
+  };
+})(window);

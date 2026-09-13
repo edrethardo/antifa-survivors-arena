@@ -1,0 +1,223 @@
+/*
+ * Antifa Survivors -- all game content, defined as plain data.
+ *
+ * Round 2: four weapons (baseball bat, brick, molotov, chain) with real
+ * 1-8 per-level scaling, and three enemy types (skinhead, torchbearer, troll)
+ * plus per-wave composition and swarm data. Weapons live as objects keyed by
+ * `key`; each carries a `family` that game.js maps to a behaviour. Enemies
+ * carry stats + a `shape` for rendering + behaviour flags (march/swarm).
+ * The upgrade offer (new weapon / +1 to an owned weapon) is derived from this
+ * WEAPONS table in game.js, so adding a weapon here is all it takes.
+ *
+ * Nothing here is a special case in the engine: families, enemy stats, waves
+ * and the XP curve are all data the generic systems consume.
+ */
+(function () {
+  'use strict';
+
+  // ===================== WEAPONS =====================
+  // family key -> behaviour in game.js (whip / brick / molotov / chain).
+  // `weight` = how often it is offered as an upgrade choice (bigger = commoner).
+  // maxLevel is 8 for every weapon; per-level fields give real scaling.
+  const WEAPONS = {
+    'baseball-bat': {
+      key: 'baseball-bat', name: 'BASEBALL BAT', family: 'whip', weight: 12,
+      maxLevel: 8,
+      baseDamage: 60, damagePerLevel: 15,          // 60 -> 165 over 8 levels
+      baseReach: 58, reachDeltaPerLevel: 5,       // 58 -> 93
+      arcDegrees: 80, arcDeltaPerLevel: 5,        // 80 -> 115 deg
+      baseCooldown: 0.36, cooldownDeltaPerLevel: -0.03,
+      knockback: 150,
+      pickScore: 8,                                // autoplay: decent close DPS
+    },
+    // Brick: auto-targets the nearest enemy and hurls a brick that hits it.
+    'brick': {
+      key: 'brick', name: 'BRICK', family: 'brick', weight: 11,
+      maxLevel: 8,
+      baseDamage: 62, damagePerLevel: 20,          // 62 -> 202
+      baseRange: 300, rangeDeltaPerLevel: 24,      // 300 -> 468 target range
+      baseSpeed: 430, speedDeltaPerLevel: 34,      // 430 -> 672 projectile speed
+      baseCooldown: 0.68, cooldownDeltaPerLevel: -0.045,
+      knockback: 90,
+      pickScore: 9,                                 // autoplay: strong single-target
+    },
+    // Molotov: lobbed in an arc, shatters into a burning pool that damages over time.
+    'molotov': {
+      key: 'molotov', name: 'MOLOTOV', family: 'molotov', weight: 11,
+      maxLevel: 8,
+      baseDamage: 14, damagePerLevel: 7,           // damage per pool tick, 14 -> 63
+      ticks: 7,                                    // pool ticks per second
+      baseRadius: 46, radiusDeltaPerLevel: 8,      // 46 -> 102 pool radius
+      poolLife: 3.0, poolLifeDeltaPerLevel: 0.4,   // 3.0 -> 7.0 s
+      baseRange: 230, rangeDeltaPerLevel: 16,      // 230 -> 358 lobe distance
+      baseCooldown: 1.7, cooldownDeltaPerLevel: -0.07,
+      pickScore: 10,                                // autoplay: best sustained AoE
+    },
+    // Chain: thrown straight out and pulled back in -- pierces on BOTH legs.
+    'chain': {
+      key: 'chain', name: 'CHAIN', family: 'chain', weight: 12,
+      maxLevel: 8,
+      baseDamage: 30, damagePerLevel: 13,          // per leg, 30 -> 121
+      baseReach: 210, reachDeltaPerLevel: 22,      // 210 -> 364 throw distance
+      baseCooldown: 0.9, cooldownDeltaPerLevel: -0.045,
+      legGap: 0.3,                                 // seconds between the two legs
+      knockback: 120,
+      pickScore: 10,                                // autoplay: two-leg pierce clears crowds
+    },
+    // ---- ROUND 3: defensive & area weapons ----
+    // Banner: a banner that ORBITS the player, sweeping and knocking back anything it touches.
+    'banner': {
+      key: 'banner', name: 'BANNER', family: 'banner', weight: 8,
+      maxLevel: 8,
+      baseDamage: 22, damagePerLevel: 7,           // per sweep, 22 -> 70
+      orbitRadius: 52, orbitDeltaPerLevel: 6,      // 52 -> 94
+      orbitSpeed: 3.0,                             // radians/sec (constant spin)
+      orbitWidth: 26,                              // hit band around the orbit circle
+      tick: 3.0,                                   // sweeps per second
+      knockback: 190,                              // big shove on each sweep
+      baseCooldown: 1.0,
+      pickScore: 6,                                 // autoplay: defensive orbit
+    },
+    // Megaphone: a CONSTANT damaging aura around the player; repels and staggers inside.
+    'megaphone': {
+      key: 'megaphone', name: 'MEGAPHONE', family: 'megaphone', weight: 8,
+      maxLevel: 8,
+      baseDamage: 11, damagePerLevel: 5,           // per aura tick, 11 -> 46
+      auraRadius: 88, auraDeltaPerLevel: 10,       // 88 -> 158
+      tick: 4.0,                                   // ticks per second
+      repel: 230,                                  // outward shove per tick
+      stagger: 0.5,                                // brief slow on each tick
+      baseCooldown: 1.0,
+      pickScore: 5,                                 // autoplay: aura sustain
+    },
+    // Paint bomb: lobbed; splats into paint zones at RANDOM nearby points that slow enemies.
+    'paint': {
+      key: 'paint', name: 'PAINT BOMB', family: 'paint', weight: 8,
+      maxLevel: 8,
+      baseDamage: 3, damagePerLevel: 2,            // per zone tick, 3 -> 19
+      splats: 3,                                   // zones per throw
+      splatRadius: 44, splatDeltaPerLevel: 6,      // 44 -> 88
+      zoneLife: 4.0, zoneLifeDeltaPerLevel: 0.5,   // 4.0 -> 9.0 s
+      slow: 0.45, slowDeltaPerLevel: 0.03,         // 45% -> 69% slow
+      slowDur: 1.6,                                // refresh interval inside a zone
+      baseRange: 200, rangeDeltaPerLevel: 12,
+      baseCooldown: 1.9, cooldownDeltaPerLevel: -0.08,
+      pickScore: 4,                                 // autoplay: slow/control, low damage
+    },
+    // Smoke grenade: lobbed; leaves a defensive cloud that makes enemies lose targeting.
+    'smoke': {
+      key: 'smoke', name: 'SMOKE GRENADE', family: 'smoke', weight: 8,
+      maxLevel: 8,
+      radius: 66, radiusDeltaPerLevel: 8,          // 66 -> 122
+      life: 4.5, lifeDeltaPerLevel: 0.7,           // 4.5 -> 10.5 s
+      baseRange: 240, rangeDeltaPerLevel: 14,
+      baseCooldown: 3.6, cooldownDeltaPerLevel: -0.18,
+      pickScore: 1,                                 // autoplay: purely defensive
+    },
+  };
+
+  // ===================== ENEMIES =====================
+  // shape -> visual in game.js; march/swarm are behaviour flags consumed by the
+  // spawner and the enemy updater.
+  const ENEMIES = {
+    skinhead: {
+      key: 'skinhead', name: 'Skinhead', shape: 'bomber',
+      hp: 34, speed: 118, damage: 7, radius: 15, xp: 4,
+      color: '#6b6f78', accent: '#14151a', contactCD: 0.85, hitCD: 1.0,
+    },
+    // Torchbearer: slow, sturdy, marches in a line carrying a lit torch.
+    torchbearer: {
+      key: 'torchbearer', name: 'Torchbearer', shape: 'torch', march: true,
+      hp: 78, speed: 60, damage: 16, radius: 17, xp: 9,
+      color: '#7a4a12', accent: '#14151a', contactCD: 1.1, hitCD: 1.3,
+    },
+    // Troll: tiny, fast, arrives in swarms (spawned in clusters).
+  // Speed is capped just below the player's 190 so kiting can escape them;
+  // the swarm behavior + short waves keep the pressure on.
+    troll: {
+      key: 'troll', name: 'Troll', shape: 'troll', swarm: true, swarmCount: 3,
+      hp: 12, speed: 150, damage: 2, radius: 9, xp: 2,
+      color: '#3f6a42', accent: '#10140f', contactCD: 0.7, hitCD: 0.6,
+    },
+    // ---- ROUND 3: support / ranged / blockade enemies ----
+    // Suit: tanky, no attack of its own, but buffs the damage & speed of nearby foes.
+    // Keep the buff modest (1.2x) -- 1.35x compounded with the pool cap was fatal.
+    suit: {
+      key: 'suit', name: 'Suit', shape: 'suit', suit: true,
+      hp: 160, speed: 46, damage: 0, radius: 19, xp: 18,
+      color: '#262a34', accent: '#0e0f14', contactCD: 999, hitCD: 999,
+      buff: { radius: 160, dmg: 1.2, speed: 1.15 },
+    },
+    // Propagandist: stays back and fires projectiles that DEBUFF the player's weapons.
+    propagandist: {
+      key: 'propagandist', name: 'Propagandist', shape: 'prop', ranged: true,
+      hp: 32, speed: 66, damage: 3, radius: 15, xp: 12,
+      color: '#5a2f5a', accent: '#141018', contactCD: 1.1, hitCD: 1.3,
+      fireCD: 2.6, fireRange: 320, projSpeed: 300, projDmg: 5,
+      debuffDmg: 0.25, debuffDur: 3.5,
+    },
+    // Kettle: a stationary blockade that does not chase; it physically blocks movement.
+    kettle: {
+      key: 'kettle', name: 'Kettle', shape: 'turret', kettle: true,
+      hp: 70, speed: 0, damage: 8, radius: 20, xp: 10,
+      color: '#7a7f8a', accent: '#1a1c20', contactCD: 0.9, hitCD: 1.2,
+    },
+  };
+
+  // ===================== WAVES (procedural, rising) =====================
+  // Waves are a breathing cycle: a burst at the start, then a steady trickle,
+  // and the wave advances once the pool drains to advanceThreshold of the cap.
+  // Rising comp + hpMul/speedMul ramp the difficulty as waves go.
+  function waveComp(i) {
+    const c = { skinhead: 10 };
+    if (i >= 2) c.torchbearer = Math.min(5, Math.round(2 + i * 0.35));
+    if (i >= 3) c.troll = Math.min(7, Math.round(2 + i * 0.45));
+    // Round 3 additions join the rotation a few waves in, at modest weights.
+    // Staggered late (suit 5 / prop 7 / kettle 8) so they never stack in one wave
+    // while the pool is still climbing -- stacking them at wave 6 was fatal.
+    if (i >= 5) c.suit = Math.min(3, 1 + Math.floor((i - 5) / 6));
+    if (i >= 7) c.propagandist = Math.min(4, 1 + Math.floor((i - 7) / 5));
+    if (i >= 8) c.kettle = Math.min(2, 1 + Math.floor((i - 8) / 6));
+    return c;
+  }
+  const WAVES = [];
+  for (let i = 1; i <= 40; i++) {
+    WAVES.push({
+      index: i,
+      duration: 11,                                   // fixed wave length; difficulty ramps via comp/hp/speed
+      burst: 1 + Math.floor(i / 3),
+      interval: 0.7,                                 // steady trickle (round-2 value; 0.85 throttled XP)
+      advanceThreshold: 0.2,                          // pool <= 20% of cap -> fast-forward next wave
+      hpMul: 1 + (i - 1) * 0.05 + Math.sqrt(i - 1) * 0.09,
+      speedMul: 1 + (i - 1) * 0.03,
+      bossEvery: 0,
+      comp: waveComp(i),
+    });
+  }
+
+  // ===================== XP curve =====================
+  // Steep curve so the bot reaches high levels fast (more weapon levels +
+  // survivability picks per unit time). This outpaces the rising R3 pool.
+  const XP_PER_LEVEL = [];
+  for (let l = 1; l <= 40; l++) {
+    XP_PER_LEVEL.push(10 + Math.floor(l * l * 1.1 + l * 4));
+  }
+
+  // ===================== NON-WEAPON UPGRADE CHOICES =====================
+  // Offered alongside the weapon choices (new weapon / +1 owned weapon).
+  const EXTRA_UPGRADES = [
+    { key: 'medkit', kind: 'medkit', name: 'MEDKIT: HEAL 100', weight: 14 },
+    { key: 'vitals', kind: 'vitals', name: 'VITALS: +40 MAX HP', weight: 10 },
+    { key: 'armor', kind: 'armor', name: 'ARMOR: -20% CONTACT DMG', weight: 12 },
+    { key: 'speed', kind: 'speed', name: 'SWIFT FEET: +18% SPEED', weight: 10 },
+  ];
+
+  window.GAME_DATA = {
+    WEAPONS,
+    ENEMIES,
+    WAVES,
+    XP_PER_LEVEL,
+    EXTRA_UPGRADES,
+    MAX_WEAPON_LEVEL: 8,
+  };
+})();

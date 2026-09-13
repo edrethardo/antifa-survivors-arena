@@ -1,0 +1,16 @@
+{
+ "round": 1,
+ "calls": 0,
+ "prompt_tokens_sum": 0,
+ "last_call_t": null,
+ "prompt_tokens_max": 0,
+ "completion_tokens_sum": 0,
+ "cache_read_share": null,
+ "tool_result_share_mean": null,
+ "reasoning_share_mean": null,
+ "ttft_median_s": null,
+ "out_tok_s_median": null,
+ "inflight_max": 0,
+ "inflight_now": 0,
+ "status_counts": {}
+}

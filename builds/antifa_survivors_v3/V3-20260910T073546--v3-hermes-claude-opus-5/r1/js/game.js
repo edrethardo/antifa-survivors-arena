@@ -1,0 +1,793 @@
+/* Antifa Survivors - the game core.
+ *
+ * Fixed timestep 60Hz simulation. Generic systems driven by CONFIG data:
+ * entities are built from enemy rows, behaviour dispatched through ENEMY_AI,
+ * weapons through WEAPONS.FAMILIES, level-ups through the upgrade generator.
+ */
+(function (global) {
+  'use strict';
+
+  var STEP = 1 / 60;
+  var uidCounter = 1;
+
+  /* ------------------------------------------------------------ enemy AI
+   * Each entry is a per-frame behaviour. Adding an archetype = adding a row
+   * in CONFIG plus (only if it needs new behaviour) a key here.
+   */
+  var ENEMY_AI = {
+    chase: function (e, g, dt) {
+      var p = g.player;
+      var dx = p.x - e.x, dy = p.y - e.y;
+      var d = Math.hypot(dx, dy) || 1;
+      e.tx = dx / d; e.ty = dy / d;
+      var sp = e.speed * e.speedMul;
+      // brawler lunge: brief speed burst when close
+      if (d < 150) {
+        e.lunge -= dt;
+        if (e.lunge <= 0) { e.lunge = U.rand(1.6, 3.2); e.lungeT = 0.45; }
+      }
+      if (e.lungeT > 0) { e.lungeT -= dt; sp *= 1.55; }
+      e.vx += (e.tx * sp - e.vx) * Math.min(1, dt * 9);
+      e.vy += (e.ty * sp - e.vy) * Math.min(1, dt * 9);
+    }
+  };
+
+  /* ------------------------------------------------------------------ Game */
+
+  function Game(canvas) {
+    this.canvas = canvas;
+    this.cfg = CONFIG;
+    this.mode = 'title';
+    this.ended = false;
+    this.world = { w: 2600, h: 2600 };
+    this.view = { w: 800, h: 600, dpr: 1 };
+    this.camera = { x: 0, y: 0 };
+
+    this.enemies = [];
+    this.pickups = [];
+    this.effects = [];
+    this.floaters = [];
+    this.particles = [];
+    this.timers = [];
+
+    this.player = null;
+    this.weapons = [];
+    this.passives = [];
+    this.evolutions = [];
+
+    this.elapsed = 0;
+    this.kills = 0;
+    this.level = 1;
+    this.xp = 0;
+    this.xpNext = 0;
+    this.stage = 1;
+
+    this.paused = false;
+    this.levelUpQueue = 0;
+    this.pendingOptions = null;
+    this.pickWait = 0;
+
+    this.autoplay = new Autoplay(CONFIG.autoplay);
+    this.autoplayOn = false;
+
+    this.shake = 0;
+    this.hitStop = 0;
+    this.spawnTimer = 0;
+    this.time = 0;             // wall-clock-ish accumulator for animation
+
+    this.byId = { weapons: {}, enemies: {}, passives: {} };
+    var i;
+    for (i = 0; i < CONFIG.weapons.length; i++) this.byId.weapons[CONFIG.weapons[i].id] = CONFIG.weapons[i];
+    for (i = 0; i < CONFIG.enemies.length; i++) this.byId.enemies[CONFIG.enemies[i].id] = CONFIG.enemies[i];
+    for (i = 0; i < CONFIG.passives.length; i++) this.byId.passives[CONFIG.passives[i].id] = CONFIG.passives[i];
+
+    this.resetMods();
+  }
+
+  /* Global multipliers passives will drive; identity for now. */
+  Game.prototype.resetMods = function () {
+    this.mods = {
+      damage: 1, area: 1, cooldown: 1, amount: 0, duration: 1,
+      speed: 1, armour: 0, rate: 1, projectileSpeed: 1, magnet: 1,
+      acquireDelay: 0, luck: 0
+    };
+  };
+
+  /* ------------------------------------------------------------- lifecycle */
+
+  Game.prototype.start = function (opts) {
+    opts = opts || {};
+    this.mode = 'running';
+    this.ended = false;
+    this.enemies.length = 0;
+    this.pickups.length = 0;
+    this.effects.length = 0;
+    this.floaters.length = 0;
+    this.particles.length = 0;
+    this.timers.length = 0;
+    this.weapons = [];
+    this.passives = [];
+    this.evolutions = [];
+    this.elapsed = 0;
+    this.kills = 0;
+    this.level = 1;
+    this.xp = 0;
+    this.stage = 1;
+    this.paused = false;
+    this.levelUpQueue = 0;
+    this.pendingOptions = null;
+    this.pickWait = 0;
+    this.spawnTimer = 0.4;
+    this.shake = 0;
+    this.resetMods();
+
+    var pc = CONFIG.player;
+    this.player = {
+      x: this.world.w / 2, y: this.world.h / 2,
+      vx: 0, vy: 0,
+      radius: pc.radius,
+      hp: pc.maxHp, maxHp: pc.maxHp,
+      speed: pc.speed,
+      pickupRadius: pc.pickupRadius,
+      face: -Math.PI / 2,
+      bob: 0,
+      moving: false,
+      invuln: 0,
+      hurtFlash: 0
+    };
+
+    this.xpNext = this.xpFor(1);
+
+    // starting weapon(s) from data
+    for (var i = 0; i < CONFIG.weapons.length; i++) {
+      if (CONFIG.weapons[i].starting) this.addWeapon(CONFIG.weapons[i].id);
+    }
+    if (!this.weapons.length && CONFIG.player.startWeapon) this.addWeapon(CONFIG.player.startWeapon);
+
+    this.autoplay.reset();
+    if (opts.autoplay !== undefined) this.autoplayOn = !!opts.autoplay;
+    if (global.Audio2 && Audio2.onEvent) Audio2.onEvent('start', this);
+  };
+
+  Game.prototype.end = function (reason) {
+    if (this.mode === 'ended') return;
+    this.mode = 'ended';
+    this.ended = reason || 'death';
+    this.paused = false;
+    this.pendingOptions = null;
+    if (global.Audio2 && Audio2.onEvent) Audio2.onEvent(reason === 'victory' ? 'victory' : 'death', this);
+  };
+
+  Game.prototype.toTitle = function () {
+    this.mode = 'title';
+    this.ended = false;
+  };
+
+  /* --------------------------------------------------------------- helpers */
+
+  Game.prototype.hostiles = function () { return this.enemies; };
+
+  Game.prototype.addEffect = function (e) { this.effects.push(e); return e; };
+
+  Game.prototype.schedule = function (delay, fn) {
+    this.timers.push({ t: delay, fn: fn });
+  };
+
+  Game.prototype.sfx = function (name, opt) {
+    if (global.Audio2 && Audio2.sfx) Audio2.sfx(name, opt);
+  };
+
+  Game.prototype.xpFor = function (level) {
+    var p = CONFIG.progression;
+    return Math.round(p.xpBase * Math.pow(p.xpGrowth, level - 1) + p.xpFlat * (level - 1));
+  };
+
+  Game.prototype.hasWeapon = function (id) {
+    for (var i = 0; i < this.weapons.length; i++) if (this.weapons[i].id === id) return this.weapons[i];
+    return null;
+  };
+
+  Game.prototype.addWeapon = function (id) {
+    var def = this.byId.weapons[id];
+    if (!def) return null;
+    var existing = this.hasWeapon(id);
+    if (existing) { this.levelWeapon(existing); return existing; }
+    var w = WEAPONS.make(def, this);
+    this.weapons.push(w);
+    return w;
+  };
+
+  Game.prototype.levelWeapon = function (inst) {
+    if (inst.level < (inst.def.maxLevel || 8)) {
+      inst.level++;
+      WEAPONS.refresh(inst, this);
+    }
+    return inst;
+  };
+
+  Game.prototype.floater = function (x, y, text, color, size) {
+    this.floaters.push({
+      x: x, y: y, text: text, color: color || '#fff',
+      size: size || 13, life: 0, ttl: 0.75, vy: -34
+    });
+    if (this.floaters.length > 90) this.floaters.splice(0, this.floaters.length - 90);
+  };
+
+  Game.prototype.burst = function (x, y, n, color, spd) {
+    for (var i = 0; i < n; i++) {
+      var a = Math.random() * U.TAU, s = U.rand(0.35, 1) * (spd || 130);
+      this.particles.push({
+        x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: 0, ttl: U.rand(0.25, 0.6), color: color || '#e0202a', r: U.rand(1.4, 3.2)
+      });
+    }
+    if (this.particles.length > 400) this.particles.splice(0, this.particles.length - 400);
+  };
+
+  /* --------------------------------------------------------------- spawning */
+
+  Game.prototype.currentWave = function () {
+    var rows = CONFIG.waves, cur = rows[0];
+    for (var i = 0; i < rows.length; i++) if (this.elapsed >= rows[i].t) cur = rows[i];
+    return cur;
+  };
+
+  Game.prototype.spawnEnemy = function (id, x, y) {
+    var def = this.byId.enemies[id];
+    if (!def) return null;
+    var sc = CONFIG.scaling;
+    var mins = this.elapsed / 60;
+    var hpMul = 1 + sc.hpPerMinute * mins;
+    var dmgMul = 1 + sc.damagePerMinute * mins;
+    var spMul = Math.min(sc.speedCap, 1 + sc.speedPerMinute * mins);
+
+    if (x === undefined) {
+      var pos = this.offscreenPoint();
+      x = pos.x; y = pos.y;
+    }
+    var e = {
+      uid: uidCounter++,
+      type: id,
+      def: def,
+      x: x, y: y, vx: 0, vy: 0,
+      tx: 0, ty: 0,
+      radius: def.radius,
+      hp: def.hp * hpMul, maxHp: def.hp * hpMul,
+      damage: def.damage * dmgMul,
+      speed: def.speed,
+      speedMul: spMul,
+      mass: def.mass || 1,
+      color: def.color,
+      sprite: def.sprite,
+      xp: def.xp || 1,
+      attackCd: 0,
+      stun: 0,
+      flash: 0,
+      lunge: U.rand(0.5, 2.5),
+      lungeT: 0,
+      phase: Math.random() * U.TAU,
+      dead: false
+    };
+    this.enemies.push(e);
+    return e;
+  };
+
+  /* A point just outside the visible viewport, but inside the world.
+   * The radius is capped: on a wide desktop viewport an uncapped ring puts
+   * spawns 800+px away, so a slow chaser needs 15s to become relevant. */
+  Game.prototype.offscreenPoint = function () {
+    var p = this.player;
+    var halfW = this.view.w / 2 + 60, halfH = this.view.h / 2 + 60;
+    var margin = 40;
+    var maxR = 520;
+    for (var tries = 0; tries < 24; tries++) {
+      var a = Math.random() * U.TAU;
+      var ca = Math.cos(a), sa = Math.sin(a);
+      // distance to the viewport edge along this heading, then a little more
+      var tx = Math.abs(ca) > 1e-3 ? halfW / Math.abs(ca) : Infinity;
+      var ty = Math.abs(sa) > 1e-3 ? halfH / Math.abs(sa) : Infinity;
+      var r = Math.min(tx, ty) + U.rand(20, 90);
+      if (r > maxR) r = maxR + U.rand(0, 40);
+      var x = p.x + ca * r;
+      var y = p.y + sa * r;
+      if (x > margin && x < this.world.w - margin && y > margin && y < this.world.h - margin) {
+        return { x: x, y: y };
+      }
+    }
+    return {
+      x: U.clamp(p.x + U.rand(-1, 1) * halfW * 1.2, margin, this.world.w - margin),
+      y: U.clamp(p.y + U.rand(-1, 1) * halfH * 1.2, margin, this.world.h - margin)
+    };
+  };
+
+  Game.prototype.updateSpawns = function (dt) {
+    var w = this.currentWave();
+    this.spawnTimer -= dt;
+    if (this.spawnTimer > 0) return;
+    this.spawnTimer += w.interval;
+    if (this.enemies.length >= w.cap) return;
+    var n = w.count;
+    // occasional tight formation, so density reads as waves not drizzle
+    var formation = U.chance(0.35);
+    var origin = formation ? this.offscreenPoint() : null;
+    for (var i = 0; i < n; i++) {
+      var id = U.weightedPick(w.types).id;
+      if (formation) {
+        var a = Math.random() * U.TAU, r = U.rand(0, 46 + n * 5);
+        this.spawnEnemy(id, U.clamp(origin.x + Math.cos(a) * r, 20, this.world.w - 20),
+                            U.clamp(origin.y + Math.sin(a) * r, 20, this.world.h - 20));
+      } else {
+        this.spawnEnemy(id);
+      }
+    }
+  };
+
+  /* ----------------------------------------------------------- damage/death */
+
+  Game.prototype.damageEnemy = function (e, amount, opt) {
+    if (e.dead) return;
+    opt = opt || {};
+    e.hp -= amount;
+    e.flash = 0.12;
+    var kb = opt.knockback || 0;
+    if (kb) {
+      var resist = 1 - (e.def.knockbackResist || 0);
+      e.vx += (opt.kx || 0) * kb * resist / (e.mass || 1);
+      e.vy += (opt.ky || 0) * kb * resist / (e.mass || 1);
+    }
+    if (opt.stun) e.stun = Math.max(e.stun, opt.stun);
+    this.floater(e.x + U.rand(-5, 5), e.y - e.radius - 4, Math.round(amount), '#ffe9a8', 12);
+    if (e.hp <= 0) this.killEnemy(e, opt);
+  };
+
+  Game.prototype.killEnemy = function (e, opt) {
+    if (e.dead) return;
+    e.dead = true;
+    this.kills++;
+    this.burst(e.x, e.y, 7, '#b8452f', 150);
+    this.dropXp(e);
+    this.sfx('kill');
+  };
+
+  Game.prototype.dropXp = function (e) {
+    var v = e.xp || 1;
+    this.pickups.push({
+      x: e.x, y: e.y, vx: U.rand(-30, 30), vy: U.rand(-30, 30),
+      radius: 5 + Math.min(4, v * 0.6), value: v, kind: 'xp',
+      color: v >= 5 ? '#4ad2e8' : (v >= 2 ? '#57e07a' : '#e8d24a'),
+      phase: Math.random() * U.TAU, life: 0
+    });
+    if (this.pickups.length > 500) this.pickups.splice(0, 100);
+  };
+
+  Game.prototype.hurtPlayer = function (amount, src) {
+    var p = this.player;
+    if (p.invuln > 0) return;
+    var reduced = Math.max(1, amount - (this.mods.armour || 0));
+    p.hp -= reduced;
+    p.invuln = CONFIG.player.invuln;
+    p.hurtFlash = 0.3;
+    this.shake = Math.min(11, this.shake + 4);
+    this.sfx('hurt');
+    this.floater(p.x, p.y - 24, '-' + Math.round(reduced), '#ff6b6b', 14);
+    if (p.hp <= 0) { p.hp = 0; this.end('death'); }
+  };
+
+  Game.prototype.gainXp = function (v) {
+    this.xp += v;
+    while (this.xp >= this.xpNext) {
+      this.xp -= this.xpNext;
+      this.level++;
+      this.xpNext = this.xpFor(this.level);
+      this.levelUpQueue++;
+    }
+    if (this.levelUpQueue > 0 && !this.pendingOptions) this.openLevelUp();
+  };
+
+  /* ---------------------------------------------------------- upgrade offer
+   * Options are generated from the declared tables, never hardcoded.
+   */
+  Game.prototype.buildUpgradePool = function () {
+    var pool = [], i, w, def, inst;
+    var prog = CONFIG.progression;
+
+    // level up an owned weapon
+    for (i = 0; i < this.weapons.length; i++) {
+      inst = this.weapons[i];
+      if (inst.level >= (inst.def.maxLevel || 8)) continue;
+      if (inst.def.evolved) continue;
+      var nx = (inst.def.levels || [])[inst.level - 1];
+      pool.push({
+        id: 'w_' + inst.id, kind: 'weapon_up', inst: inst,
+        name: inst.name, icon: inst.def.icon || inst.id,
+        sub: 'Lv ' + inst.level + ' \u2192 ' + (inst.level + 1),
+        desc: (nx && nx.desc) || 'Improve this weapon',
+        weight: 1,
+        apply: function (g) { g.levelWeapon(this.inst); }
+      });
+    }
+    // acquire a new weapon
+    if (this.weapons.length < prog.maxWeapons) {
+      for (i = 0; i < CONFIG.weapons.length; i++) {
+        def = CONFIG.weapons[i];
+        if (def.evolved || def.hidden) continue;
+        if (this.hasWeapon(def.id)) continue;
+        pool.push({
+          id: 'w_' + def.id, kind: 'weapon_new', def: def,
+          name: def.name, icon: def.icon || def.id, sub: 'New weapon',
+          desc: def.desc || '', weight: 1.1,
+          apply: function (g) { g.addWeapon(this.def.id); }
+        });
+      }
+    }
+    // passives (rows arrive in a later round; generic handling already here)
+    for (i = 0; i < CONFIG.passives.length; i++) {
+      def = CONFIG.passives[i];
+      var owned = this.hasPassive(def.id);
+      if (owned) {
+        if (owned.level >= (def.maxLevel || 5)) continue;
+        pool.push({
+          id: 'p_' + def.id, kind: 'passive_up', pinst: owned,
+          name: def.name, icon: def.icon || def.id,
+          sub: 'Lv ' + owned.level + ' \u2192 ' + (owned.level + 1),
+          desc: def.desc || '', weight: 1,
+          apply: function (g) { g.levelPassive(this.pinst); }
+        });
+      } else if (this.passives.length < prog.maxPassives) {
+        pool.push({
+          id: 'p_' + def.id, kind: 'passive_new', def: def,
+          name: def.name, icon: def.icon || def.id, sub: 'New passive',
+          desc: def.desc || '', weight: 1.05,
+          apply: function (g) { g.addPassive(this.def.id); }
+        });
+      }
+    }
+    // generic stat rows
+    for (i = 0; i < CONFIG.genericUpgrades.length; i++) {
+      def = CONFIG.genericUpgrades[i];
+      if (def.available && !def.available(this)) continue;
+      pool.push({
+        id: def.id, kind: def.kind || 'stat', def: def,
+        name: def.name, icon: def.icon || 'star', sub: '',
+        desc: def.desc, weight: def.weight === undefined ? 1 : def.weight,
+        apply: function (g) { this.def.apply(g); }
+      });
+    }
+    return pool;
+  };
+
+  Game.prototype.hasPassive = function (id) {
+    for (var i = 0; i < this.passives.length; i++) if (this.passives[i].id === id) return this.passives[i];
+    return null;
+  };
+  Game.prototype.addPassive = function (id) { return null; };   // implemented with the passive round
+  Game.prototype.levelPassive = function (p) { return p; };
+
+  Game.prototype.openLevelUp = function () {
+    var pool = this.buildUpgradePool();
+    if (!pool.length) { this.levelUpQueue = Math.max(0, this.levelUpQueue - 1); return; }
+    var n = Math.min(CONFIG.progression.upgradeChoices, pool.length);
+    this.pendingOptions = U.weightedSample(pool, n);
+    this.paused = true;
+    this.pickWait = 0;
+    this.sfx('levelup');
+    if (global.Audio2 && Audio2.onEvent) Audio2.onEvent('levelup', this);
+  };
+
+  Game.prototype.chooseUpgrade = function (idx) {
+    if (!this.pendingOptions) return;
+    var opt = this.pendingOptions[idx];
+    if (!opt) return;
+    opt.apply(this);
+    this.pendingOptions = null;
+    this.paused = false;
+    this.levelUpQueue = Math.max(0, this.levelUpQueue - 1);
+    this.sfx('pick');
+    if (this.levelUpQueue > 0) this.schedule(0.12, (function (g) { return function () { if (!g.pendingOptions) g.openLevelUp(); }; })(this));
+  };
+
+  /* -------------------------------------------------------------- main step */
+
+  Game.prototype.step = function (dt) {
+    this.time += dt;
+
+    if (this.mode === 'title') {
+      if (this.autoplayOn) {
+        this.autoplay.startTimer += dt;
+        if (this.autoplay.startTimer >= CONFIG.autoplay.startDelay) this.start();
+      }
+      return;
+    }
+    if (this.mode === 'ended') return;
+
+    // level-up modal: sim frozen, autoplay still picks
+    if (this.paused) {
+      if (this.pendingOptions) {
+        this.pickWait += dt;
+        if (this.autoplayOn && this.pickWait >= CONFIG.autoplay.pickDelay) {
+          var opt = this.autoplay.chooseUpgrade(this.pendingOptions, this);
+          this.chooseUpgrade(this.pendingOptions.indexOf(opt));
+        } else if (this.pickWait >= CONFIG.progression.autoPickAfter) {
+          /* Safety valve: an unattended run must never stall on the modal.
+           * A player who is actually there will always beat this timer. */
+          this.chooseUpgrade(0);
+        }
+      }
+      return;
+    }
+
+    this.elapsed += dt;
+    if (this.hitStop > 0) { this.hitStop -= dt; }
+
+    this.updateTimers(dt);
+    this.updatePlayer(dt);
+    this.updateWeapons(dt);
+    this.updateEnemies(dt);
+    this.updateEffects(dt);
+    this.updatePickups(dt);
+    this.updateSpawns(dt);
+    this.updateFx(dt);
+    this.updateCamera(dt);
+  };
+
+  Game.prototype.updateTimers = function (dt) {
+    for (var i = this.timers.length - 1; i >= 0; i--) {
+      var t = this.timers[i];
+      t.t -= dt;
+      if (t.t <= 0) { this.timers.splice(i, 1); t.fn(this); }
+    }
+  };
+
+  Game.prototype.updatePlayer = function (dt) {
+    var p = this.player;
+    var ax;
+    if (this.autoplayOn) {
+      ax = this.autoplay.steer(this, dt);
+    } else {
+      ax = Input.axis();
+    }
+    var mag = ax.mag !== undefined ? ax.mag : Math.min(1, Math.hypot(ax.x, ax.y));
+    var sp = p.speed * (this.mods.speed || 1);
+    var tvx = ax.x * sp * mag;
+    var tvy = ax.y * sp * mag;
+    var accel = Math.min(1, dt * 16);
+    p.vx += (tvx - p.vx) * accel;
+    p.vy += (tvy - p.vy) * accel;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.x = U.clamp(p.x, p.radius, this.world.w - p.radius);
+    p.y = U.clamp(p.y, p.radius, this.world.h - p.radius);
+
+    p.moving = Math.hypot(p.vx, p.vy) > 12;
+    if (p.moving) p.bob += dt;
+
+    /* Facing drives every directional weapon. Melee auto-fire is useless if it
+     * points wherever you are running, so facing tracks the nearest hostile
+     * inside engagement range and falls back to the movement direction. */
+    var want = null;
+    var near = this.nearestEnemy(p.x, p.y, 260);
+    if (near) {
+      want = Math.atan2(near.y - p.y, near.x - p.x);
+    } else if (p.moving) {
+      want = Math.atan2(p.vy, p.vx);
+    }
+    if (want !== null) {
+      var d = U.angDiff(p.face, want);
+      p.face += d * Math.min(1, dt * 14);
+    }
+    p.aimTarget = near;
+
+    if (p.invuln > 0) p.invuln -= dt;
+    if (p.hurtFlash > 0) p.hurtFlash -= dt;
+  };
+
+  Game.prototype.nearestEnemy = function (x, y, maxDist) {
+    var best = null, bd = maxDist === undefined ? Infinity : maxDist * maxDist;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (e.dead) continue;
+      var d2 = U.dist2(x, y, e.x, e.y);
+      if (d2 < bd) { bd = d2; best = e; }
+    }
+    return best;
+  };
+
+  Game.prototype.updateWeapons = function (dt) {
+    for (var i = 0; i < this.weapons.length; i++) WEAPONS.update(this.weapons[i], this, dt);
+  };
+
+  Game.prototype.updateEnemies = function (dt) {
+    var p = this.player;
+    var list = this.enemies;
+    var i, e;
+
+    for (i = list.length - 1; i >= 0; i--) {
+      e = list[i];
+      if (e.dead) { list.splice(i, 1); continue; }
+
+      if (e.flash > 0) e.flash -= dt;
+      if (e.stun > 0) {
+        e.stun -= dt;
+        e.vx *= Math.pow(0.02, dt);
+        e.vy *= Math.pow(0.02, dt);
+      } else {
+        var ai = ENEMY_AI[e.def.ai] || ENEMY_AI.chase;
+        ai(e, this, dt);
+      }
+
+      // knockback decay
+      e.vx *= Math.pow(0.16, dt);
+      e.vy *= Math.pow(0.16, dt);
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      e.x = U.clamp(e.x, 8, this.world.w - 8);
+      e.y = U.clamp(e.y, 8, this.world.h - 8);
+
+      // contact damage
+      if (e.attackCd > 0) e.attackCd -= dt;
+      var rr = e.radius + p.radius;
+      var d2 = U.dist2(e.x, e.y, p.x, p.y);
+      if (d2 < rr * rr) {
+        if (e.attackCd <= 0) {
+          e.attackCd = e.def.attackCd || 0.7;
+          this.hurtPlayer(e.damage, e);
+        }
+        // push apart so they do not stack inside the player
+        var d = Math.sqrt(d2) || 1;
+        var nx = (e.x - p.x) / d, ny = (e.y - p.y) / d;
+        var push = (rr - d) * 0.5;
+        e.x += nx * push; e.y += ny * push;
+      }
+    }
+
+    this.separate(dt);
+  };
+
+  /* Cheap uniform-grid separation so the mob does not collapse into a point. */
+  Game.prototype.separate = function (dt) {
+    var list = this.enemies;
+    var n = list.length;
+    if (n < 2) return;
+    var cell = 34;
+    var grid = Object.create(null);
+    var i, e, key;
+    for (i = 0; i < n; i++) {
+      e = list[i];
+      key = ((e.x / cell) | 0) + ',' + ((e.y / cell) | 0);
+      (grid[key] || (grid[key] = [])).push(e);
+    }
+    for (i = 0; i < n; i++) {
+      e = list[i];
+      var cx = (e.x / cell) | 0, cy = (e.y / cell) | 0;
+      for (var ox = -1; ox <= 1; ox++) {
+        for (var oy = -1; oy <= 1; oy++) {
+          var bucket = grid[(cx + ox) + ',' + (cy + oy)];
+          if (!bucket) continue;
+          for (var j = 0; j < bucket.length; j++) {
+            var o = bucket[j];
+            if (o === e) continue;
+            var dx = o.x - e.x, dy = o.y - e.y;
+            var rr = e.radius + o.radius;
+            var d2 = dx * dx + dy * dy;
+            if (d2 >= rr * rr || d2 < 1e-4) continue;
+            var d = Math.sqrt(d2);
+            var push = (rr - d) * 0.42;
+            var nx = dx / d, ny = dy / d;
+            var em = e.mass || 1, om = o.mass || 1, tot = em + om;
+            e.x -= nx * push * (om / tot); e.y -= ny * push * (om / tot);
+            o.x += nx * push * (em / tot); o.y += ny * push * (em / tot);
+          }
+        }
+      }
+    }
+  };
+
+  Game.prototype.updateEffects = function (dt) {
+    for (var i = this.effects.length - 1; i >= 0; i--) {
+      var e = this.effects[i];
+      e.update(dt, this);
+      if (e.dead) this.effects.splice(i, 1);
+    }
+  };
+
+  Game.prototype.updatePickups = function (dt) {
+    var p = this.player;
+    var R = p.pickupRadius * (this.mods.magnet || 1);
+    var R2 = R * R;
+    for (var i = this.pickups.length - 1; i >= 0; i--) {
+      var k = this.pickups[i];
+      k.life += dt;
+      var d2 = U.dist2(k.x, k.y, p.x, p.y);
+      if (d2 < R2) {
+        var d = Math.sqrt(d2) || 1;
+        var pull = CONFIG.player.magnetSpeed * (1 - d / R) + 90;
+        k.vx += ((p.x - k.x) / d) * pull * dt * 6;
+        k.vy += ((p.y - k.y) / d) * pull * dt * 6;
+      }
+      k.vx *= Math.pow(0.08, dt);
+      k.vy *= Math.pow(0.08, dt);
+      k.x += k.vx * dt;
+      k.y += k.vy * dt;
+      var rr = p.radius + k.radius + 3;
+      if (d2 < rr * rr) {
+        this.pickups.splice(i, 1);
+        if (k.kind === 'xp') { this.gainXp(k.value); this.sfx('pickup'); }
+      }
+    }
+  };
+
+  Game.prototype.updateFx = function (dt) {
+    var i;
+    for (i = this.floaters.length - 1; i >= 0; i--) {
+      var f = this.floaters[i];
+      f.life += dt;
+      f.y += f.vy * dt;
+      f.vy *= Math.pow(0.2, dt);
+      if (f.life >= f.ttl) this.floaters.splice(i, 1);
+    }
+    for (i = this.particles.length - 1; i >= 0; i--) {
+      var pt = this.particles[i];
+      pt.life += dt;
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      pt.vx *= Math.pow(0.1, dt); pt.vy *= Math.pow(0.1, dt);
+      pt.vy += 60 * dt;
+      if (pt.life >= pt.ttl) this.particles.splice(i, 1);
+    }
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 26);
+  };
+
+  Game.prototype.updateCamera = function (dt) {
+    var p = this.player;
+    var tx = U.clamp(p.x, this.view.w / 2, this.world.w - this.view.w / 2);
+    var ty = U.clamp(p.y, this.view.h / 2, this.world.h - this.view.h / 2);
+    if (this.view.w >= this.world.w) tx = this.world.w / 2;
+    if (this.view.h >= this.world.h) ty = this.world.h / 2;
+    var k = Math.min(1, dt * 9);
+    this.camera.x += (tx - this.camera.x) * k;
+    this.camera.y += (ty - this.camera.y) * k;
+  };
+
+  Game.prototype.snapCamera = function () {
+    if (!this.player) return;
+    this.camera.x = U.clamp(this.player.x, this.view.w / 2, this.world.w - this.view.w / 2);
+    this.camera.y = U.clamp(this.player.y, this.view.h / 2, this.world.h - this.view.h / 2);
+  };
+
+  /* ------------------------------------------------------- state contract */
+
+  Game.prototype.publish = function () {
+    var p = this.player;
+    var names = [];
+    for (var i = 0; i < this.weapons.length; i++) names.push(this.weapons[i].name);
+    var passiveNames = [];
+    for (i = 0; i < this.passives.length; i++) passiveNames.push(this.passives[i].name);
+
+    global.__state = {
+      mode: this.mode,
+      alive: this.mode === 'running' && !!p && p.hp > 0,
+      kills: this.kills,
+      level: this.level,
+      elapsed: Math.round(this.elapsed * 1000) / 1000,
+      weapons: names,
+      enemies: this.enemies.length,
+      player: { x: p ? Math.round(p.x * 100) / 100 : 0, y: p ? Math.round(p.y * 100) / 100 : 0 },
+      autoplay: !!this.autoplayOn,
+      audio: (global.Audio2 && Audio2.status) ? Audio2.status() : { playing: false, muted: false },
+      passives: passiveNames,
+      evolutions: this.evolutions.slice(),
+      stage: this.stage,
+      ended: this.mode === 'ended' ? (this.ended || 'death') : false,
+      // extra, non-contract diagnostics
+      hp: p ? Math.round(p.hp) : 0,
+      maxHp: p ? Math.round(p.maxHp) : 0,
+      xp: this.xp,
+      xpNext: this.xpNext,
+      paused: this.paused,
+      choosing: !!this.pendingOptions
+    };
+  };
+
+  global.ENEMY_AI = ENEMY_AI;
+  global.Game = Game;
+  global.STEP = STEP;
+})(window);

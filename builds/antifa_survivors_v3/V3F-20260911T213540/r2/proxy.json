@@ -1,0 +1,18 @@
+{
+ "round": 2,
+ "calls": 124,
+ "prompt_tokens_sum": 8127172,
+ "last_call_t": 1789164561.145,
+ "prompt_tokens_max": 89612,
+ "completion_tokens_sum": 164776,
+ "cache_read_share": 0.0,
+ "tool_result_share_mean": 0.48,
+ "reasoning_share_mean": 0.806,
+ "ttft_median_s": 2.535,
+ "out_tok_s_median": 54.5,
+ "inflight_max": 3,
+ "inflight_now": 1,
+ "status_counts": {
+  "200": 124
+ }
+}

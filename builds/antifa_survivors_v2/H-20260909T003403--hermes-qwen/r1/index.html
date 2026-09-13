@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e0e12">
+<title>Antifa Survivors</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23101016'/%3E%3Ccircle cx='16' cy='13' r='6' fill='%2323232c'/%3E%3Crect x='10' y='17' width='12' height='12' rx='3' fill='%232c2c38'/%3E%3Crect x='12' y='14' width='8' height='3' rx='1' fill='%238a2333'/%3E%3C/svg%3E">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; width:100%; overflow:hidden; background:#0e0e12; }
+  body {
+    position:fixed; inset:0;
+    touch-action:none; overscroll-behavior:none;
+    -webkit-user-select:none; user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  #game {
+    position:absolute; inset:0;
+    display:block; width:100%; height:100%;
+    touch-action:none; background:#101016;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+"use strict";
+/* =========================================================================
+   ANTIFA SURVIVORS  —  round 1: the playable core
+   Fixed-timestep 60fps loop, dual driver (rAF + setInterval) so an
+   unattended / throttled / backgrounded ?autoplay=1 tab still advances at
+   1x real time. Data-driven weapons/enemies drive generic systems.
+   ========================================================================= */
+(function () {
+
+  /* ------------------------- runtime flags ---------------------------- */
+  const AUTOPLAY = false;                       // declared default (harness source of truth)
+  const params = new URLSearchParams(location.search);
+  let liveAutoplay = AUTOPLAY;                  // per-frame read handle (harness can flip)
+  const ap = params.get("autoplay");
+  if (ap === "1") liveAutoplay = true;
+  else if (ap === "0") liveAutoplay = false;
+
+  let TURBO = 1;                                // verification-only step multiplier
+  const tb = params.get("turbo");
+  if (tb) TURBO = Math.max(1, Math.min(50, parseFloat(tb) || 1));
+
+  /* --------------------------- data ----------------------------------- */
+  // Weapons as plain data; a per-level stat array drives the generic systems.
+  // Round 1 ships ONE weapon (the starting weapon). Later rounds add rows here
+  // (each with a distinct `family`) and the fire() dispatch below handles them.
+  const WEAPONS = {
+    "Baseball bat": {
+      name: "Baseball bat",
+      family: "melee_arc",      // VS "Whip": arc in facing direction + knockback
+      starting: true,
+      damage:    [22, 27, 33, 40, 48, 58, 70, 84],
+      cooldown:  [0.50, 0.47, 0.44, 0.41, 0.38, 0.35, 0.32, 0.30],
+      range:     [130, 130, 130, 130, 130, 130, 130, 130],
+      halfAngle: [1.05, 1.08, 1.10, 1.13, 1.16, 1.19, 1.22, 1.25],
+      knockback: [55, 60, 66, 72, 78, 84, 92, 100],
+      sweepDur:  0.18,
+      color:     "#e8e4d5",
+    },
+    // (future weapons declared in later rounds)
+  };
+
+  // Enemies as plain data; a `behavior` key drives the generic spawn/update step.
+  // Round 1 ships ONE enemy (the baseline mob + the wave-density dial).
+  const ENEMIES = {
+    "Skinhead goon": {
+      name: "Skinhead goon",
+      behavior: "chase",        // fast brawler that closes and hits in contact
+      speed: 85, maxHp: 20, damage: 6, atkCooldown: 1.0,
+      radius: 14, xp: 1,
+      weight: 100,              // wave-density dial for the whole difficulty curve
+      head: "#d9b18a", jacket: "#355b8c", boots: "#1b1d24",
+    },
+    // (future enemies declared in later rounds)
+  };
+
+  /* --------------------------- canvas --------------------------------- */
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  let W = 0, H = 0, DPR = 1, vignette = null;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.floor(window.innerWidth));
+    H = Math.max(1, Math.floor(window.innerHeight));
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const g = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.35, W/2, H/2, Math.max(W,H)*0.75);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, "rgba(0,0,0,0.45)");
+    vignette = g;
+  }
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", resize);
+
+  /* --------------------------- state ---------------------------------- */
+  let kills = 0, level = 1, elapsed = 0, dead = false;
+  let player, enemies, weaponState, ownedWeapons;
+  let wave = 0, spawnTimer = 1.0;
+  let showHint = 0;
+
+  const SPAWN_MAX = 60;
+  const P_RADIUS = 13, P_SPEED = 165, P_MAXHP = 100, INVULN = 0.35;
+
+  function resetRun() {
+    kills = 0; level = 1; elapsed = 0; dead = false;
+    wave = 0; spawnTimer = 1.0; showHint = 5;
+    player = { x: W/2, y: H/2, hp: P_MAXHP, invuln: 0, facing: -Math.PI/2,
+               speed: P_SPEED, radius: P_RADIUS, maxHp: P_MAXHP, flash: 0 };
+    enemies = [];
+    ownedWeapons = ["Baseball bat"];
+    weaponState = {};
+    for (const n of ownedWeapons) weaponState[n] = { cd: 0.35, swing: 0 };
+  }
+
+  /* --------------------------- input ---------------------------------- */
+  const keys = new Set();
+  const joy = { src: 0, ax: 0, ay: 0, vx: 0, vy: 0 };
+
+  function keyDir(e) {
+    const c = e.code || "", k = (e.key || "").toLowerCase();
+    if (c === "KeyW" || k === "w" || c === "ArrowUp" || k === "arrowup") return "up";
+    if (c === "KeyS" || k === "s" || c === "ArrowDown" || k === "arrowdown") return "down";
+    if (c === "KeyA" || k === "a" || c === "ArrowLeft" || k === "arrowleft") return "left";
+    if (c === "KeyD" || k === "d" || c === "ArrowRight" || k === "arrowright") return "right";
+    return null;
+  }
+  window.addEventListener("keydown", function (e) {
+    const d = keyDir(e);
+    if (d) { keys.add(d); if (d.indexOf("arrow") !== -1 || d !== d) e.preventDefault(); }
+    if (d) e.preventDefault();
+    if (dead) resetRun();
+  });
+  window.addEventListener("keyup", function (e) {
+    const d = keyDir(e);
+    if (d) keys.delete(d);
+  });
+  window.addEventListener("blur", function () { keys.clear(); joy.src = 0; joy.vx = 0; joy.vy = 0; });
+
+  function joyUpdate(x, y, isDown, srcBit) {
+    if (isDown) {
+      if (joy.src === 0) { joy.ax = x; joy.ay = y; }
+      let dx = x - joy.ax, dy = y - joy.ay;
+      const d = Math.hypot(dx, dy), R = 60;
+      if (d > 8) { const m = Math.min(1, d / R); joy.vx = (dx/d)*m; joy.vy = (dy/d)*m; }
+      else { joy.vx = 0; joy.vy = 0; }
+      joy.src |= srcBit;
+    } else {
+      joy.src &= ~srcBit;
+      if (joy.src === 0) { joy.vx = 0; joy.vy = 0; }
+    }
+  }
+  window.addEventListener("touchstart", function (e) {
+    e.preventDefault();
+    if (dead) resetRun();
+    for (const t of e.changedTouches) joyUpdate(t.clientX, t.clientY, true, 1);
+  }, { passive: false });
+  window.addEventListener("touchmove", function (e) {
+    e.preventDefault();
+    for (const t of e.touches) joyUpdate(t.clientX, t.clientY, true, 1);
+  }, { passive: false });
+  function tEnd(e) { e.preventDefault(); for (const t of e.changedTouches) joyUpdate(0, 0, false, 1); }
+  window.addEventListener("touchend", tEnd, { passive: false });
+  window.addEventListener("touchcancel", tEnd, { passive: false });
+  window.addEventListener("pointerdown", function (e) { if (e.pointerType === "touch") joyUpdate(e.clientX, e.clientY, true, 2); if (dead) resetRun(); }, { passive: false });
+  window.addEventListener("pointermove", function (e) { if (e.pointerType === "touch") joyUpdate(e.clientX, e.clientY, true, 2); }, { passive: false });
+  function pEnd(e) { if (e.pointerType === "touch") joyUpdate(0, 0, false, 2); }
+  window.addEventListener("pointerup", pEnd, { passive: false });
+  window.addEventListener("pointercancel", pEnd, { passive: false });
+
+  function getInput() {
+    if (joy.src !== 0) return [joy.vx, joy.vy];           // finger overrides keys
+    let x = 0, y = 0;
+    if (keys.has("up")) y -= 1;
+    if (keys.has("down")) y += 1;
+    if (keys.has("left")) x -= 1;
+    if (keys.has("right")) x += 1;
+    const l = Math.hypot(x, y);
+    if (l > 1) { x /= l; y /= l; }
+    return [x, y];
+  }
+
+  /* ------------------------ autoplay policy --------------------------- */
+  // Scripted (not learned): kite away from the nearest cluster, orbit inside the
+  // weapon's reach so the bat connects, and dash through a gap when surrounded.
+  const FLEE_RING = 46, ORBIT_RING = 95;
+  function autoplayVec() {
+    const P = player;
+    let near = null, nearD = Infinity, close = 0;
+    for (const e of enemies) {
+      const dx = P.x - e.x, dy = P.y - e.y, d2 = dx*dx + dy*dy;
+      if (d2 < nearD) { nearD = d2; near = e; }
+      if (d2 < 50*50) close++;
+    }
+    let vx = 0, vy = 0;
+    if (near) {
+      const d = Math.sqrt(nearD) || 0.001;
+      let ax = (P.x - near.x)/d, ay = (P.y - near.y)/d;      // away from nearest
+      P.facing = Math.atan2(near.y - P.y, near.x - P.x);     // face the threat even while backing
+      if (d < FLEE_RING || close >= 4) {                     // surrounded -> dash to a gap
+        let rx = 0, ry = 0;
+        for (const e of enemies) {
+          const dx = P.x - e.x, dy = P.y - e.y;
+          const dd = dx*dx + dy*dy + 300;
+          const s = 1/dd; rx += dx*s; ry += dy*s;
+        }
+        const rl = Math.hypot(rx, ry) || 1;
+        vx = rx/rl; vy = ry/rl;
+      } else if (d < ORBIT_RING) {                           // inside reach -> orbit (CCW) + slight out
+        vx = -ay + ax*0.4; vy = ax + ay*0.4;
+      } else {                                               // beyond reach -> approach
+        vx = -ax; vy = -ay;
+      }
+    }
+    const m = 80;                                            // wall repulsion (no cornering)
+    if (P.x < m) vx += ((m - P.x)/m) * 1.3;
+    if (P.x > W - m) vx -= ((P.x - (W - m))/m) * 1.3;
+    if (P.y < m) vy += ((m - P.y)/m) * 1.3;
+    if (P.y > H - m) vy -= ((P.y - (H - m))/m) * 1.3;
+    vx += ((W*0.5 - P.x)/W) * 0.25;                          // weak centre pull
+    vy += ((H*0.5 - P.y)/H) * 0.25;
+    const l = Math.hypot(vx, vy);
+    if (l > 1e-4) return [vx/l, vy/l];
+    return [0, 0];
+  }
+
+  /* -------------------------- spawning -------------------------------- */
+  function waveInterval() { return Math.max(1.2, 3.2 - wave * 0.04); }
+  function edgePos() {
+    const cx = W/2, cy = H/2;
+    const rx = W/2 + 34, ry = H/2 + 34;                       // ellipse matched to the viewport
+    const a = Math.random() * Math.PI * 2;
+    const r = 0.86 + Math.random()*0.14;
+    return { x: cx + Math.cos(a)*rx*r, y: cy + Math.sin(a)*ry*r };
+  }
+  function spawnEnemy(type) {
+    if (enemies.length >= SPAWN_MAX) return;
+    const def = ENEMIES[type];
+    const p = edgePos();
+    enemies.push({
+      type: type, def: def, x: p.x, y: p.y,
+      hp: def.maxHp, atkTimer: 0.3, radius: def.radius,
+    });
+  }
+  function updateSpawn(dt) {
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnTimer = waveInterval();
+      wave++;
+      let batch = Math.min(4 + Math.floor(wave * 1.6), 26);
+      batch = Math.min(batch, SPAWN_MAX - enemies.length);
+      for (let i = 0; i < batch; i++) spawnEnemy("Skinhead goon");
+    }
+  }
+
+  /* -------------------------- weapons --------------------------------- */
+  // Generic fire dispatch keyed by family. Round 1 only uses melee_arc.
+  function fireWeapon(name) {
+    const w = WEAPONS[name];
+    if (w.family === "melee_arc") fireMeleeArc(w, name);
+  }
+  function fireMeleeArc(w, name) {
+    const lvl = 0; // round 1: level 1
+    const dmg = w.damage[lvl], range = w.range[lvl],
+          half = w.halfAngle[lvl], kb = w.knockback[lvl];
+    const f = player.facing;
+    for (const e of enemies) {
+      const dx = e.x - player.x, dy = e.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= range + e.radius) {
+        const ang = Math.atan2(dy, dx);
+        let diff = ang - f;
+        while (diff > Math.PI) diff -= 2*Math.PI;
+        while (diff < -Math.PI) diff += 2*Math.PI;
+        if (Math.abs(diff) <= half) {
+          e.hp -= dmg;
+          const inv = 1/(d || 1);
+          e.x += dx*inv*kb;
+          e.y += dy*inv*kb;
+        }
+      }
+    }
+    weaponState[name].swing = w.sweepDur;
+  }
+
+  /* -------------------------- enemies --------------------------------- */
+  function updateEnemies(dt) {
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const d = Math.hypot(dx, dy);
+      const contact = player.radius + e.radius;
+      if (d > contact) {
+        const nx = dx/(d||1), ny = dy/(d||1);
+        e.x += nx * e.def.speed * dt;
+        e.y += ny * e.def.speed * dt;
+      }
+      e.atkTimer -= dt;
+      if (d <= contact + 1 && e.atkTimer <= 0) {
+        if (player.invuln <= 0) {
+          player.hp -= e.def.damage;
+          player.invuln = INVULN;
+          player.flash = 0.2;
+        }
+        e.atkTimer = e.def.atkCooldown;
+      }
+      if (e.hp <= 0) {
+        kills++;
+        burst(e.x, e.y, e.def.jacket);
+        enemies.splice(i, 1);
+      }
+    }
+  }
+
+  /* -------------------------- particles ------------------------------- */
+  let parts = [];
+  const PMAX = 240;
+  function burst(x, y, col) {
+    const n = 6;
+    for (let i = 0; i < n && parts.length < PMAX; i++) {
+      const a = Math.random()*Math.PI*2, sp = 40 + Math.random()*120;
+      parts.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp,
+                   t: 0, max: 0.4 + Math.random()*0.25, col });
+    }
+  }
+  function updateParts(dt) {
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.t += dt; p.x += p.vx*dt; p.y += p.vy*dt;
+      p.vx *= 0.9; p.vy *= 0.9;
+      if (p.t >= p.max) parts.splice(i, 1);
+    }
+  }
+
+  /* -------------------------- update ---------------------------------- */
+  const STEP = 1/60, BASE_CLAMP = 1.0;
+  let last = performance.now(), acc = 0;
+
+  function update(dt) {
+    if (dead) return;
+    elapsed += dt;
+    if (showHint > 0) showHint -= dt;
+
+    // movement: autoplay policy vs manual input
+    let ix, iy;
+    if (liveAutoplay) { const v = autoplayVec(); ix = v[0]; iy = v[1]; }
+    else { const v = getInput(); ix = v[0]; iy = v[1]; }
+    player.x += ix * player.speed * dt;
+    player.y += iy * player.speed * dt;
+    player.x = Math.max(player.radius, Math.min(W - player.radius, player.x));
+    player.y = Math.max(player.radius, Math.min(H - player.radius, player.y));
+    if (!liveAutoplay && (ix || iy)) player.facing = Math.atan2(iy, ix);
+
+    // weapon cooldowns + fire
+    for (const n of ownedWeapons) {
+      const ws = weaponState[n], w = WEAPONS[n];
+      ws.cd -= dt;
+      if (ws.cd <= 0) { fireWeapon(n); ws.cd = w.cooldown[0]; }
+      if (ws.swing > 0) ws.swing = Math.max(0, ws.swing - dt);
+    }
+
+    updateSpawn(dt);
+    updateEnemies(dt);
+    updateParts(dt);
+
+    if (player.invuln > 0) player.invuln -= dt;
+    if (player.flash > 0) player.flash -= dt;
+
+    if (player.hp <= 0) { player.hp = 0; dead = true; }
+  }
+
+  function tick() {
+    const now = performance.now();
+    let dt = (now - last) / 1000;
+    last = now;
+    const clamp = BASE_CLAMP * TURBO;
+    if (dt > clamp) dt = clamp;
+    acc += dt;
+    const maxSteps = 60 * TURBO;
+    let steps = 0;
+    while (acc >= STEP && steps < maxSteps) { update(STEP); acc -= STEP; steps++; }
+    if (acc >= STEP) acc = 0;   // drop overflow only when clamped/throttled
+    render();
+    publishState();
+  }
+  requestAnimationFrame(tick);
+  setInterval(tick, 16);
+
+  /* -------------------------- render ---------------------------------- */
+  function roundRect(x, y, w, h, r) {
+    if (w < 0) { x += w; w = -w; }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = "#101016";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "rgba(180,190,220,0.045)";
+    ctx.lineWidth = 1;
+    const g = 46;
+    ctx.beginPath();
+    for (let x = (W/2) % g; x <= W; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    for (let y = (H/2) % g; y <= H; y += g) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    ctx.stroke();
+    if (vignette) { ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H); }
+  }
+
+  function drawEnemy(e) {
+    const d = e.def;
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    // shadow
+    ctx.globalAlpha = 0.28; ctx.fillStyle = "#000";
+    ctx.beginPath(); ctx.ellipse(0, e.radius*0.8, e.radius*0.8, e.radius*0.36, 0, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+    // boots
+    ctx.fillStyle = d.boots;
+    ctx.fillRect(-6, e.radius*0.4, 5, 7); ctx.fillRect(1, e.radius*0.4, 5, 7);
+    // bomber jacket (faction blue)
+    ctx.fillStyle = d.jacket;
+    roundRect(-e.radius*0.72, -e.radius*0.35, e.radius*1.44, e.radius*1.25, 4); ctx.fill();
+    // collar stripe
+    ctx.fillStyle = "#223246"; ctx.fillRect(-e.radius*0.72, -e.radius*0.35, e.radius*1.44, 3);
+    // pale shaven head
+    ctx.fillStyle = d.head;
+    ctx.beginPath(); ctx.arc(0, -e.radius*0.5, e.radius*0.52, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPlayer() {
+    const p = player;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    // shadow
+    ctx.globalAlpha = 0.3; ctx.fillStyle = "#000";
+    ctx.beginPath(); ctx.ellipse(0, 12, 11, 4.5, 0, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+    // torso / hoodie
+    ctx.fillStyle = "#23232c";
+    roundRect(-10, -4, 20, 20, 6); ctx.fill();
+    // hood
+    ctx.fillStyle = "#2e2e3c";
+    ctx.beginPath(); ctx.arc(0, -3, 10, Math.PI*0.85, Math.PI*2.15); ctx.fill();
+    // scarf
+    ctx.fillStyle = "#8a2333";
+    roundRect(-8, 0, 16, 6, 2); ctx.fill();
+    // hit flash
+    if (p.flash > 0) {
+      ctx.globalAlpha = Math.min(0.6, p.flash*3);
+      ctx.fillStyle = "#ff5040";
+      roundRect(-10, -4, 20, 20, 6); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    // facing chevron
+    ctx.rotate(p.facing);
+    ctx.fillStyle = "#e6e9f2";
+    ctx.beginPath();
+    ctx.moveTo(16, 0); ctx.lineTo(9, -4); ctx.lineTo(9, 4); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawWeapon() {
+    const n = "Baseball bat", w = WEAPONS[n], ws = weaponState[n];
+    if (ws.swing <= 0) return;
+    const prog = 1 - ws.swing / w.sweepDur;              // 0 -> 1 over the sweep
+    const sweep = -w.halfAngle[0] + prog * (2*w.halfAngle[0]);
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.rotate(player.facing);
+    // traced sector (fades)
+    ctx.globalAlpha = 0.13 * (1 - prog);
+    ctx.fillStyle = "#e0c070";
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, w.range[0], -w.halfAngle[0], sweep); ctx.closePath(); ctx.fill();
+    // bat blade
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = w.color; ctx.lineWidth = 6; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(sweep)*w.range[0]*0.82, Math.sin(sweep)*w.range[0]*0.82);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawParts() {
+    for (const p of parts) {
+      ctx.globalAlpha = Math.max(0, 1 - p.t/p.max);
+      ctx.fillStyle = p.col;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHud() {
+    const top = "env(safe-area-inset-top, 0px)";
+    ctx.save();
+    ctx.textBaseline = "top";
+    ctx.font = "700 15px system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    roundRect(10, 10, 96, 24, 6); ctx.fill();
+    ctx.fillStyle = "#f2f3f7"; ctx.textAlign = "left";
+    ctx.fillText("Kills " + kills, 18, 15);
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    roundRect(W - 64, 10, 54, 24, 6); ctx.fill();
+    ctx.fillStyle = "#f2f3f7"; ctx.textAlign = "right";
+    ctx.fillText("LV " + level, W - 16, 15);
+
+    // HP bar
+    const bw = Math.min(220, W - 48), bx = (W - bw)/2, by = H - 40;
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    roundRect(bx - 2, by - 2, bw + 4, 16, 7); ctx.fill();
+    const frac = Math.max(0, Math.min(1, player.hp / player.maxHp));
+    ctx.fillStyle = frac > 0.4 ? "#5fae5a" : "#c04030";
+    if (frac > 0) { roundRect(bx, by, bw*frac, 12, 6); ctx.fill(); }
+    ctx.fillStyle = "#fff"; ctx.font = "700 11px system-ui, sans-serif";
+    ctx.fillText("HP " + Math.max(0, Math.ceil(player.hp)), W/2, by - 16);
+
+    // autoplay indicator
+    if (liveAutoplay) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      roundRect(W - 108, 40, 98, 20, 5); ctx.fill();
+      ctx.fillStyle = "#7fd0ff"; ctx.font = "600 12px system-ui, sans-serif";
+      ctx.fillText("AUTOPLAY", W - 16, 44);
+    }
+
+    // hint
+    if (showHint > 0 && !liveAutoplay) {
+      ctx.globalAlpha = Math.min(1, showHint);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#cfd3df"; ctx.font = "600 14px system-ui, sans-serif";
+      ctx.fillText("Drag or press WASD to move", W/2, H*0.62);
+      ctx.globalAlpha = 1;
+    }
+
+    // death overlay
+    if (dead) {
+      ctx.fillStyle = "rgba(10,8,10,0.72)"; ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ff5a4c"; ctx.font = "800 30px system-ui, sans-serif";
+      ctx.fillText("OVERWHELMED", W/2, H*0.42);
+      ctx.fillStyle = "#cfd3df"; ctx.font = "600 16px system-ui, sans-serif";
+      ctx.fillText("Kills " + kills + "   Level " + level, W/2, H*0.42 + 34);
+      ctx.fillText("Tap / press any key to restart", W/2, H*0.42 + 60);
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawBackground();
+    for (const e of enemies) drawEnemy(e);
+    drawPlayer();
+    drawWeapon();
+    drawParts();
+    drawHud();
+  }
+
+  /* ----------------------- state contract ----------------------------- */
+  function publishState() {
+    window.__state = {
+      alive: !dead && player.hp > 0,
+      kills: kills,
+      level: level,
+      elapsed: elapsed,
+      weapons: ownedWeapons.slice(),
+      enemies: enemies.length,
+      player: { x: player.x, y: player.y },
+      autoplay: liveAutoplay && !dead,
+      // present-but-inert for round 1 (later rounds populate):
+      passives: [],
+      evolutions: [],
+      bystanders: 0,
+      nipsters: { hidden: 0, revealed: 0 },
+      bosses: { spawned: 0, defeated: 0 },
+      stage: 1,
+      ended: dead ? "death" : false,
+    };
+  }
+
+  /* ------------------------ debug harness ----------------------------- */
+  window.AF_DEBUG = {
+    get state() { return window.__state; },
+    get autoplay() { return liveAutoplay; },
+    set autoplay(v) { liveAutoplay = !!v; },
+    keydir(d) { if (d === "clear") keys.clear(); else keys.add(d); },
+    joy(x, y, active) { joyUpdate(x, y, active, 4); },
+    spawnNear(n) { for (let i=0;i<n;i++){ const a=Math.random()*7; enemies.push({type:"Skinhead goon",def:ENEMIES["Skinhead goon"],x:player.x+Math.cos(a)*60,y:player.y+Math.sin(a)*60,hp:ENEMIES["Skinhead goon"].maxHp,atkTimer:0.3,radius:14}); } },
+    setHp(n) { player.hp = n; if (n <= 0) { dead = true; player.hp = 0; } },
+    get hp() { return player.hp; },
+    get kills() { return kills; },
+    get level() { return level; },
+    get wave() { return wave; },
+    get enemies() { return enemies.length; },
+    restart() { resetRun(); },
+  };
+
+  /* ---------------------------- boot ---------------------------------- */
+  resize();
+  resetRun();
+  publishState();
+
+})();
+</script>
+</body>
+</html>

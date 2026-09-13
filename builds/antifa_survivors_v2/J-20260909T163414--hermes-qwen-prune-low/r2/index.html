@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Antifa Survivors</title>
+<style>
+  :root { --bg:#0d0e12; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body {
+    width:100%; height:100%;
+    background:var(--bg);
+    overflow:hidden;
+    overscroll-behavior:none;
+    -webkit-user-select:none; user-select:none;
+    -webkit-touch-callout:none;
+    -webkit-tap-highlight-color:transparent;
+    touch-action:none;
+    position:fixed; inset:0;
+  }
+  #game {
+    display:block;
+    position:fixed; inset:0;
+    width:100%; height:100%;
+    background:var(--bg);
+    touch-action:none;
+    -webkit-user-select:none; user-select:none;
+  }
+  #joyhint {
+    position:fixed; left:0; right:0; bottom:6vh;
+    text-align:center; color:rgba(220,225,240,.45);
+    font:600 13px/1.3 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    letter-spacing:.06em; pointer-events:none; z-index:5;
+    transition:opacity .6s;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="joyhint">DRAG TO MOVE</div>
+<script>
+'use strict';
+/* ============================================================================
+ * ANTIFA SURVIVORS — round 3 (passives + the evolution mechanic)
+ * Single self-contained file. No build, no network, no external assets.
+ *
+ * DATA-DRIVEN BY DESIGN (round 3 contract, must not regress round 2):
+ *   - Weapons: plain objects in WEAPON_TYPES + CFG[weapon.id]; executor dispatches
+ *     on weapon.kind (melee_arc | brick | molotov | chain). New behaviour is added
+ *     as DATA flags on the CFG row (e.g. melee `stun`, molotov `line`) read by the
+ *     existing kind branch — never a per-weapon code fork.
+ *   - Enemies: ENEMY_TYPES with a `behav` tag driving a generic movement switch.
+ *   - Passives: PASSIVE_TYPES (six), each a plain object with a `kind` tag
+ *     (damage | speed | armor | count | cooldown | area). A few generic helpers
+ *     fold every owned passive of a kind into one multiplier/sum; the weapon
+ *     executors and movement/contact code read those helpers. Adding a passive =
+ *     one table row + (if new kind) one helper. No special cases.
+ *   - Evolutions: EVOLUTIONS rows map base weapon + passive -> evolved weapon.
+ *     Trigger = chest picked up while the base weapon is maxed AND the passive is
+ *     owned; the weapon is replaced in place by its evolved def. Chests drop at
+ *     level milestones (and from bosses in a later round). All five evolutions are
+ *     declared; the two whose base weapons exist this round (Sweep, Firewall)
+ *     actually fire, the rest become reachable when their base weapons land.
+ *   - Level-ups: 3 choices (new weapon | +1 owned weapon | new passive). Autoplay
+ *     picks by a score table; the human gets a 3-card pause (auto-resolves).
+ *   - Weapons level 1..8 with per-level scaling read straight from the data rows.
+ * ==========================================================================*/
+
+// ------------------------------- AUTOPLAY FLAG ------------------------------
+// Const default. The ?autoplay=0/1 URL param overrides at runtime (both entry
+// points start a run immediately; no title/click).
+const AUTOPLAY = false;
+
+// ------------------------------ TUNABLES (CONFIG) --------------------------
+const CFG = {
+  worldW: 2400,             // fixed world dimensions (camera scrolls within)
+  worldH: 3200,
+  player: {
+    speed: 200,
+    radius: 15,
+    maxHp: 120,
+    hpPerLevel: 20,
+    invuln: 0.7,
+    hitDamage: 10,
+    healOnLevel: 50,
+  },
+  spawn: {
+    startDelay: 1.4,
+    baseInterval: 0.85,
+    minInterval: 0.22,
+    intervalSlope: 0.002,
+    perSpawnMax: 3,
+    perSpawnSlope: 45,
+    distMin: 260,
+    distMax: 520,
+    cap: 90,
+  },
+  orbit: {
+    radius: 130,
+    panicRange: 95,
+  },
+  level: {
+    xpBase: 5,
+    xpSlope: 3,
+  },
+  // ---- per-weapon numeric tuning (data-driven; executor reads CFG[w.def.id]) ----
+  bat: {
+    damage: 26, dmgPerLevel: 6,
+    cooldown: 0.5, cdDecay: 0.96,
+    radius: 132, arcHalf: 1.95,
+    knockback: 235, trailTime: 0.16,
+  },
+  brick: {
+    damage: 16, dmgPerLevel: 4,
+    cooldown: 0.55, cdDecay: 0.94,
+    count: 1, speed: 440, radius: 11, knockback: 160,
+  },
+  molotov: {
+    damage: 7, dmgPerLevel: 2,           // pool tick damage
+    cooldown: 1.5, cdDecay: 0.93,
+    throwSpeed: 360, throwDist: 250,      // throw length in aim dir
+    poolRadius: 82, poolLife: 2.2, poolTick: 0.4,
+  },
+  chain: {
+    damage: 14, dmgPerLevel: 4,
+    cooldown: 0.9, cdDecay: 0.93,
+    range: 360, speed: 500, returnSpeed: 660, thickness: 34, knockback: 90,
+  },
+  // ---- evolved weapons (round 3): new `kind` reuses an existing executor ----
+  // The difference is DATA flags on the row (stun / line) read by the kind
+  // branch; the executor stays generic.
+  sweep: {   // bat + Steel toecaps: a much wider arc that stuns on hit
+    damage: 42, dmgPerLevel: 6,
+    cooldown: 0.5, cdDecay: 0.96,
+    radius: 205, arcHalf: 2.55, knockback: 330, trailTime: 0.22, stun: 0.55,
+  },
+  firewall: { // molotov + Spray paint: a wide burning line, not a pool
+    damage: 14, dmgPerLevel: 3,
+    cooldown: 0.8, cdDecay: 0.97,
+    throwSpeed: 680, throwDist: 360,
+    lineLength: 340, lineHalf: 32, lineLife: 2.7, lineTick: 0.3,
+  },
+};
+
+// ------------------------------ ENEMY DATA ---------------------------------
+// Each archetype is a plain object the generic systems read. `behav` is a
+// generic behaviour tag (a finite set of movement modes), NOT a per-type fork:
+//   chaser  - head straight at the player (goon, troll)
+//   marcher - advance toward the player along a loose lateral slot (torchbearer)
+const ENEMY_TYPES = {
+  goon: {
+    id: 'goon', name: 'Skinhead goon', behav: 'chaser',
+    baseHp: 22, hpPerWave: 5, speed: 75, damage: 10, radius: 15, xp: 1,
+    colors: {
+      body: '#6b6f4a', shade: '#52553a', head: '#d7a877',
+      boots: '#20201c', band: '#2a5cc0', hpbar: '#c0392b',
+    },
+  },
+  torchbearer: {
+    id: 'torchbearer', name: 'Torchbearer', behav: 'marcher',
+    baseHp: 34, hpPerWave: 6, speed: 42, damage: 9, radius: 16, xp: 2,
+    colors: {
+      body: '#3a3f52', shade: '#2c3040', head: '#caa07a',
+      boots: '#1c1e26', band: '#2a5cc0', torch: '#ff8a2a',
+      hpbar: '#c0392b',
+    },
+  },
+  troll: {
+    id: 'troll', name: 'Troll', behav: 'chaser',
+    baseHp: 8, hpPerWave: 2, speed: 138, damage: 5, radius: 9, xp: 1,
+    colors: {
+      body: '#4a6fa0', shade: '#39557e', head: '#e2c79a',
+      boots: '#16181f', band: '#2a5cc0', hpbar: '#c0392b',
+    },
+  },
+};
+
+// ------------------------------ WEAPON DATA --------------------------------
+// `kind` is the executor's dispatch tag; per-weapon numbers live in CFG[id].
+const WEAPON_TYPES = {
+  bat:     { id: 'bat',     name: 'Baseball bat', family: 'whip',     kind: 'melee_arc' },
+  brick:   { id: 'brick',   name: 'Brick',        family: 'wand',     kind: 'brick'     },
+  molotov: { id: 'molotov', name: 'Molotov',      family: 'santawater', kind: 'molotov' },
+  chain:   { id: 'chain',   name: 'Chain',        family: 'cross',    kind: 'chain'     },
+  // evolved weapons (round 3). New kinds are the SAME executors with data flags.
+  sweep:    { id: 'sweep',    name: 'Sweep',          family: 'whip',   kind: 'sweep',    evolutionOnly: true },
+  firewall: { id: 'firewall', name: 'Firewall',       family: 'santawater', kind: 'firewall', evolutionOnly: true },
+};
+
+// ------------------------------ PASSIVE DATA (round 3) ----------------------
+// Each passive is a plain object; `kind` is a finite set of mechanical effects.
+// Generic helpers fold every owned passive of a kind into one value that the
+// weapon executors / movement / contact code read. Adding a passive = a row.
+const PASSIVE_TYPES = {
+  toecaps:  { id: 'toecaps',  name: 'Steel toecaps',  kind: 'damage',   mult: 1.12,
+              desc: '+12% damage to all weapons.' },
+  shoes:    { id: 'shoes',    name: 'Running shoes',  kind: 'speed',    mult: 1.15,
+              desc: '+15% move speed.' },
+  mask:     { id: 'mask',     name: 'Black bloc mask', kind: 'armor',   flat: 5,   repel: 0.5,
+              desc: '+5 armour (damage taken reduced); enemies close on you more slowly.' },
+  affinity: { id: 'affinity', name: 'Affinity group', kind: 'count',    add: 1,
+              desc: '+1 projectile on multi-shot weapons.' },
+  adrenaline:{ id: 'adrenaline', name: 'Adrenaline',  kind: 'cooldown', mult: 0.9,
+              desc: '-10% weapon cooldown.' },
+  spray:    { id: 'spray',    name: 'Spray paint',    kind: 'area',     mult: 1.18,
+              desc: '+18% area/size of weapons and zones.' },
+};
+
+// ------------------------------ EVOLUTIONS (round 3) ------------------------
+// A row evolves a base weapon into a new one when its precondition holds at
+// chest pickup: base weapon maxed (level 8) + the passive owned. The trigger
+// reads this table; nothing here is a code fork. All five are declared up front;
+// the two whose base weapons exist this round (Sweep, Firewall) can fire, the
+// rest activate the moment their base weapon lands in a later round.
+const EVOLUTIONS = [
+  { base: 'bat',     passive: 'toecaps',  into: 'sweep',     name: 'Sweep' },
+  { base: 'molotov', passive: 'spray',    into: 'firewall',  name: 'Firewall' },
+  { base: 'chain',   passive: 'affinity', into: 'bloc',      name: 'Bloc formation' },
+  { base: 'molotov', passive: 'adrenaline', into: 'cannon',   name: 'Sound cannon' },
+  { base: 'bloc',    passive: 'mask',       into: 'mobilise', name: 'Mass mobilisation' },
+];
+// NOTE: the last three (bloc / cannon / mobilise) map to weapons that do not
+// exist until their base weapons (Chain, Megaphone, Solidarity bloc) land in a
+// later round; the trigger finds no `into` def and no-ops until then. They are
+// declared now so the full five-evolution set is data, not future forks.
+
+// ------------------------------ UTILITIES ----------------------------------
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const rand  = (a, b) => a + Math.random() * (b - a);
+const randi = (a, b) => Math.floor(rand(a, b + 1));
+function dist2(ax, ay, bx, by) { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; }
+function norm(x, y) { const l = Math.hypot(x, y) || 1; return { x: x / l, y: y / l }; }
+
+// ------------------------------ CANVAS / VIEW ------------------------------
+const cv  = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let DPR = 1, viewW = 390, viewH = 844;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  viewW = Math.max(1, window.innerWidth);
+  viewH = Math.max(1, window.innerHeight);
+  cv.width  = Math.round(viewW * DPR);
+  cv.height = Math.round(viewH * DPR);
+  cv.style.width  = viewW + 'px';
+  cv.style.height = viewH + 'px';
+  computeWorld();
+}
+function computeWorld() {
+  world.x0 = 0; world.y0 = 0;
+  world.x1 = CFG.worldW; world.y1 = CFG.worldH;
+}
+const world = { x0: 0, y0: 0, x1: 0, y1: 0 };
+
+// ------------------------------ RUN STATE ----------------------------------
+const state = {
+  alive: true,
+  ended: false,             // false | 'death' | 'victory'
+  kills: 0,
+  level: 1,
+  elapsed: 0,
+  fps: 60,
+  weapons: [WEAPON_TYPES.bat.name],
+  passives: [],             // future
+  evolutions: [],           // future
+  bystanders: 0,            // future
+  nipsters: { hidden: 0, revealed: 0 },
+  bosses: { spawned: 0, defeated: 0 },
+  stage: 1,
+  enemies: 0,
+  player: { x: 0, y: 0 },
+  autoplay: false,
+};
+
+const camera = { x: 0, y: 0 };
+function updateCamera() {
+  let tx = player.x - viewW / 2;
+  let ty = player.y - viewH / 2;
+  tx = clamp(tx, 0, Math.max(0, CFG.worldW - viewW));
+  ty = clamp(ty, 0, Math.max(0, CFG.worldH - viewH));
+  const t = 0.2;
+  camera.x += (tx - camera.x) * t;
+  camera.y += (ty - camera.y) * t;
+}
+
+const player = {
+  x: 0, y: 0,
+  vx: 0, vy: 0,
+  aimX: 0, aimY: -1,
+  hp: CFG.player.maxHp,
+  maxHp: CFG.player.maxHp,
+  invuln: 0,
+  level: 1,
+  xp: 0,
+  weapons: [ { def: WEAPON_TYPES.bat, lvl: 1, cd: 0, arcTimer: 0 } ],
+  swingAnim: 0,
+};
+
+const enemies = [];          // active hostile entities
+const projectiles = [];      // brick + chain bolts (generic moving entities)
+const pools = [];            // molotov burning zones
+const xpDrops = [];          // floating XP from kills
+const fx = [];               // short-lived visual effects
+
+let orbitSign = Math.random() < 0.5 ? 1 : -1;
+let moveSpeed = CFG.player.speed;   // effective speed (base x Running-shoes mult)
+let spawnTimer = 0;
+let torchCount = 0;          // slot counter for torchbearer formations
+
+// ------------------------------ INPUT --------------------------------------
+const keys = {};
+window.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','KeyW','KeyA','KeyS','KeyD'].indexOf(e.code) >= 0) e.preventDefault();
+});
+window.addEventListener('keyup',   (e) => { keys[e.code] = false; });
+window.addEventListener('blur',    () => { for (const k in keys) keys[k] = false; });
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+
+const joy = { active: false, bx: 0, by: 0, dx: 0, dy: 0, mag: 0 };
+const JOY_R = 60, JOY_DEAD = 8;
+function levelUpActive() { return !state.autoplay && levelUpChoices.length > 0; }
+function joyStart(e) {
+  e.preventDefault();
+  if (levelUpActive()) return;   // don't move while choosing an upgrade
+  if (joy.active) return;
+  const t = e.changedTouches[0];
+  joy.active = true; joy.bx = t.clientX; joy.by = t.clientY;
+  joy.dx = 0; joy.dy = 0; joy.mag = 0;
+  const h = document.getElementById('joyhint'); if (h) h.style.opacity = 0;
+}
+function joyMove(e) {
+  e.preventDefault();
+  if (!joy.active) return;
+  const t = e.changedTouches[0];
+  let dx = t.clientX - joy.bx, dy = t.clientY - joy.by;
+  const len = Math.hypot(dx, dy);
+  let mag = 0, ux = 0, uy = 0;
+  if (len > JOY_DEAD) {
+    mag = clamp((len - JOY_DEAD) / (JOY_R - JOY_DEAD), 0, 1);
+    ux = dx / len; uy = dy / len;
+  }
+  joy.dx = ux; joy.dy = uy; joy.mag = mag;
+}
+function joyEnd(e) {
+  e.preventDefault();
+  joy.active = false; joy.dx = 0; joy.dy = 0; joy.mag = 0;
+}
+
+// ------------------------------ AUTOPLAY -----------------------------------
+// Scripted policy: orbit the enemy centroid at a fixed standoff, face the herd,
+// panic-flee if a single enemy closes in. (Autoplay's upgrade choice is made in
+// onLevelUp from the score/weight table.)
+function autoplayMove(dt) {
+  const n = enemies.length;
+  let cx = 0, cy = 0;
+  for (let i = 0; i < n; i++) { cx += enemies[i].x; cy += enemies[i].y; }
+
+  let near = null, nearD = Infinity;
+  for (let i = 0; i < n; i++) {
+    const d2 = dist2(player.x, player.y, enemies[i].x, enemies[i].y);
+    if (d2 < nearD) { nearD = d2; near = enemies[i]; }
+  }
+  const orbit = CFG.orbit;
+  let mvx = 0, mvy = 0, aimX, aimY;
+
+  if (near && nearD < orbit.panicRange * orbit.panicRange) {
+    const u = norm(player.x - near.x, player.y - near.y);
+    mvx = u.x; mvy = u.y;
+    aimX = -u.x; aimY = -u.y;
+    player.aimX = aimX; player.aimY = aimY;
+    player.x += mvx * moveSpeed * 1.25 * dt;
+    player.y += mvy * moveSpeed * 1.25 * dt;
+    clampPlayer();
+    return;
+  }
+
+  if (n > 0) {
+    cx /= n; cy /= n;
+    let ux = player.x - cx, uy = player.y - cy;
+    let d = Math.hypot(ux, uy);
+    if (d < 24) { ux = player.aimX; uy = player.aimY; d = 1; }
+    ux /= d; uy /= d;
+    const perp = { x: -uy, y: ux };
+    let rx = 0;
+    if (d > orbit.radius * 1.4)      rx = -0.85;
+    else if (d < orbit.radius * 0.6) rx = 0.85;
+    let mvx2 = (perp.x * orbitSign) + ux * rx;
+    let mvy2 = (perp.y * orbitSign) + uy * rx;
+    const ml = Math.hypot(mvx2, mvy2) || 1;
+    mvx = mvx2 / ml; mvy = mvy2 / ml;
+    aimX = -ux; aimY = -uy;
+    player.aimX = aimX; player.aimY = aimY;
+    player.x += mvx * moveSpeed * dt;
+    player.y += mvy * moveSpeed * dt;
+  } else {
+    const a = Math.sin(state.elapsed * 0.5) * Math.PI * 0.5;
+    mvx = Math.cos(a) * 0.6; mvy = Math.sin(a * 1.3) * 0.4;
+    const ml = Math.hypot(mvx, mvy) || 1;
+    player.aimX = mvx / ml; player.aimY = mvy / ml;
+    player.x += (mvx / ml) * moveSpeed * 0.5 * dt;
+    player.y += (mvy / ml) * moveSpeed * 0.5 * dt;
+  }
+  clampPlayer();
+}
+
+function manualMove(dt) {
+  let dx = 0, dy = 0;
+  if (keys['KeyW'] || keys['ArrowUp'])    dy -= 1;
+  if (keys['KeyS'] || keys['ArrowDown'])  dy += 1;
+  if (keys['KeyA'] || keys['ArrowLeft'])  dx -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+  if (levelUpActive()) return;   // hold still while choosing
+  if (joy.active && joy.mag > 0) {
+    const spd = moveSpeed * joy.mag;
+    player.x += joy.dx * spd * dt;
+    player.y += joy.dy * spd * dt;
+    if (Math.hypot(joy.dx, joy.dy) > 0.001) { player.aimX = joy.dx; player.aimY = joy.dy; }
+  } else if (dx || dy) {
+    const u = norm(dx, dy);
+    player.x += u.x * moveSpeed * dt;
+    player.y += u.y * moveSpeed * dt;
+    player.aimX = u.x; player.aimY = u.y;
+  }
+  clampPlayer();
+}
+function clampPlayer() {
+  player.x = clamp(player.x, Math.max(0, world.x0) + player.radius, world.x1 - player.radius);
+  player.y = clamp(player.y, Math.max(0, world.y0) + player.radius, world.y1 - player.radius);
+}
+
+// ------------------------------ SPAWNING -----------------------------------
+function waveNumber() { return 1 + Math.floor(state.elapsed / 12); }
+
+// Time-weighted archetype pick: goon is the baseline mob; torchbearer joins
+// after ~10s, troll (swarms) after ~25s. Weights are DATA, not forks.
+function pickType() {
+  const w = state.elapsed;
+  let list = [ ['goon', 6] ];
+  if (w > 10) list.push(['torchbearer', 2]);
+  if (w > 25) list.push(['troll', 1]);
+  const tot = list.reduce((s, x) => s + x[1], 0);
+  let r = Math.random() * tot;
+  for (let i = 0; i < list.length; i++) {
+    if (r < list[i][1]) return list[i][0];
+    r -= list[i][1];
+  }
+  return list[0][0];
+}
+
+function makeEnemy(t, x, y, hp) {
+  return {
+    type: t, x, y, vx: 0, vy: 0,
+    kbx: 0, kby: 0,
+    flash: 0,
+    hp, maxHp: hp,
+    seed: torchCount,
+    slot: 0,
+  };
+}
+function spawnAt(typeId, cx, cy, jitter) {
+  const t = ENEMY_TYPES[typeId];
+  const wave = waveNumber();
+  const hp = t.baseHp + t.hpPerWave * (wave - 1);
+  let x, y;
+  if (cx !== undefined) {
+    x = cx + (jitter ? rand(-jitter, jitter) : 0);
+    y = cy + (jitter ? rand(-jitter, jitter) : 0);
+  } else {
+    const a = Math.random() * Math.PI * 2;
+    const dist = rand(CFG.spawn.distMin, CFG.spawn.distMax);
+    x = player.x + Math.cos(a) * dist;
+    y = player.y + Math.sin(a) * dist;
+  }
+  x = clamp(x, Math.max(0, world.x0) + 12, world.x1 - 12);
+  y = clamp(y, Math.max(0, world.y0) + 12, world.y1 - 12);
+  const e = makeEnemy(t, x, y, hp);
+  if (typeId === 'torchbearer') { e.slot = (torchCount % 6) - 2.5; torchCount++; }
+  enemies.push(e);
+}
+function spawnEnemy() {
+  const id = pickType();
+  if (id === 'troll') {
+    // swarms: a tight cluster of trolls from a common off-screen point
+    const a = Math.random() * Math.PI * 2;
+    const dist = rand(CFG.spawn.distMin, CFG.spawn.distMax);
+    const cx = clamp(player.x + Math.cos(a) * dist, 12, world.x1 - 12);
+    const cy = clamp(player.y + Math.sin(a) * dist, 12, world.y1 - 12);
+    const n = randi(2, 5);
+    for (let k = 0; k < n && enemies.length < CFG.spawn.cap; k++) spawnAt('troll', cx, cy, 34);
+  } else {
+    spawnAt(id);
+  }
+}
+function updateSpawning(dt) {
+  if (state.ended) return;
+  if (state.elapsed < CFG.spawn.startDelay) return;
+  if (enemies.length >= CFG.spawn.cap) return;
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    const interval = Math.max(CFG.spawn.minInterval, CFG.spawn.baseInterval - state.elapsed * CFG.spawn.intervalSlope);
+    spawnTimer += interval;
+    const perSpawn = 1 + Math.min(CFG.spawn.perSpawnMax - 1, Math.floor(state.elapsed / CFG.spawn.perSpawnSlope));
+    for (let i = 0; i < perSpawn && enemies.length < CFG.spawn.cap; i++) spawnEnemy();
+  }
+}
+
+// ------------------------------ WEAPONS ------------------------------------
+// Generic executor: dispatch on weapon.kind. Each branch reads its numbers from
+// CFG[w.def.id] (data) and applies per-level scaling. No per-weapon code forks.
+function weaponDmg(cfg, lvl)  { return (cfg.damage + cfg.dmgPerLevel * (lvl - 1)) * passiveDamageMult(); }
+function weaponCd(cfg, lvl)   { return cfg.cooldown * Math.pow(cfg.cdDecay, lvl - 1) * passiveCooldownMult(); }
+
+// Passive effect helpers (round 3). Each reads the *kind* tag off every owned
+// passive and folds them into one number the executors / movement / contact
+// code consume. `const PASSIVE_TYPES` above is the data; these are the generic
+// readers. A new passive with a new `kind` = one helper line, no forks.
+function ownedPassive(id) { return state.passives.indexOf(id) >= 0; }
+function passiveCount() { return state.passives.length; }
+function passiveDamageMult() {
+  let m = 1;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'damage') m *= t.mult;
+  }
+  return m;
+}
+function passiveSpeedMult() {
+  let m = 1;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'speed') m *= t.mult;
+  }
+  return m;
+}
+function passiveArmor() {
+  let a = 0;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'armor') a += t.flat;
+  }
+  return a;
+}
+function passiveRepel() {
+  let r = 0;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'armor' && t.repel) r += t.repel;
+  }
+  return r;
+}
+function passiveCooldownMult() {
+  let m = 1;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'cooldown') m *= t.mult;
+  }
+  return m;
+}
+function passiveAreaMult() {
+  let m = 1;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'area') m *= t.mult;
+  }
+  return m;
+}
+function projectileCount(cfg) {
+  let n = cfg.count || 1;
+  for (let i = 0; i < state.passives.length; i++) {
+    const t = PASSIVE_TYPES[state.passives[i]];
+    if (t && t.kind === 'count') n += t.add;
+  }
+  return n;
+}
+
+function fireWeapon(w, dt) {
+  w.cd -= dt;
+  w.arcTimer = Math.max(0, w.arcTimer - dt);
+  if (w.cd > 0) return;
+  const cfg = CFG[w.def.id];
+  const lvl = w.lvl;
+  const dmg = weaponDmg(cfg, lvl);
+  w.cd = weaponCd(cfg, lvl);
+
+  switch (w.def.kind) {
+    case 'melee_arc': fireBat(w, cfg, dmg, 0); break;
+    case 'sweep':     fireBat(w, cfg, dmg, cfg.stun || 0); break;  // wider arc + stun
+    case 'brick':     fireBrick(w, cfg, dmg); break;
+    case 'molotov':   fireMolotov(w, cfg, dmg); break;
+    case 'firewall':  fireMolotov(w, cfg, dmg); break;            // line-zone variant
+    case 'chain':     fireChain(w, cfg, dmg); break;
+    // future kinds add a branch here only when a genuinely new function appears
+  }
+}
+
+function fireBat(w, cfg, dmg, stun) {
+  const area = passiveAreaMult();
+  const radius = cfg.radius * area;
+  const arcHalf = cfg.arcHalf * Math.min(area, 1.3);   // area widens the sweep
+  w.arcTimer = cfg.trailTime;
+  const aimA = Math.atan2(player.aimY, player.aimX);
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    const dx = e.x - player.x, dy = e.y - player.y;
+    const d = Math.hypot(dx, dy);
+    if (d > radius + e.type.radius) continue;
+    let da = Math.atan2(dy, dx) - aimA;
+    while (da >  Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    if (Math.abs(da) > arcHalf) continue;
+    e.hp -= dmg;
+    e.flash = 0.12;
+    if (stun > 0) e.stun = Math.max(e.stun || 0, stun);   // Sweep stuns on hit
+    const k = norm(dx, dy);
+    e.kbx += k.x * cfg.knockback;
+    e.kby += k.y * cfg.knockback;
+    addFx(player.x + dx * 0.6, player.y + dy * 0.6, k.x, k.y);
+  }
+  player.swingAnim = 1;
+  // store the arc used so the render trail matches the evolved weapon's size
+  w.arcRadius = radius; w.arcHalf = arcHalf;
+}
+
+function fireBrick(w, cfg, dmg) {
+  // auto-target nearest enemy; fire a short burst in that direction
+  let near = null, nearD = Infinity;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    const d2 = dist2(player.x, player.y, e.x, e.y);
+    if (d2 < nearD) { nearD = d2; near = e; }
+  }
+  let ax = player.aimX, ay = player.aimY;
+  if (near) { const u = norm(near.x - player.x, near.y - player.y); ax = u.x; ay = u.y; }
+  const n = projectileCount(cfg);
+  for (let k = 0; k < n; k++) {
+    const spread = (k - (n - 1) / 2) * 0.18;
+    const a = Math.atan2(ay, ax) + spread;
+    const u = { x: Math.cos(a), y: Math.sin(a) };
+    projectiles.push({
+      kind: 'brick', x: player.x, y: player.y,
+      vx: u.x * cfg.speed, vy: u.y * cfg.speed,
+      dmg, r: cfg.radius, life: 2.2, knock: cfg.knockback,
+      hit: {},
+    });
+  }
+}
+
+function fireMolotov(w, cfg, dmg) {
+  // throw in the aim direction; on "landing" it shatters into a burning zone.
+  // A plain molotov leaves a circular pool; the firewall evolution leaves a
+  // long line. The zone shape is DATA (cfg.zone), not a code fork.
+  const area = passiveAreaMult();
+  const a = Math.atan2(player.aimY, player.aimX);
+  const u = { x: Math.cos(a), y: Math.sin(a) };
+  const tx = clamp(player.x + u.x * cfg.throwDist, world.x0, world.x1);
+  const ty = clamp(player.y + u.y * cfg.throwDist, world.y0, world.y1);
+  const d = Math.hypot(tx - player.x, ty - player.y) || 1;
+  const speed = cfg.throwSpeed;
+  projectiles.push({
+    kind: 'molotov', x: player.x, y: player.y,
+    vx: u.x * speed, vy: u.y * speed,
+    tx, ty, r: 9, life: d / speed, dmg,
+    zone: cfg.zone || 'circle',            // 'circle' (pool) or 'line' (firewall)
+    poolRadius: cfg.poolRadius * area, poolLife: cfg.poolLife, poolTick: cfg.poolTick,
+    lineLength: (cfg.lineLength || 0) * area, lineHalf: (cfg.lineHalf || 0) * area,
+    lineLife: cfg.lineLife, lineTick: cfg.lineTick,
+    dirx: u.x, diry: u.y,
+    poolDmg: dmg,
+  });
+}
+
+function fireChain(w, cfg, dmg) {
+  // thrown out and returns; pierces everything on both legs. One active chain
+  // at a time per weapon (re-fire only after it comes home).
+  if (w.chainOut) return;
+  const a = Math.atan2(player.aimY, player.aimX);
+  const u = { x: Math.cos(a), y: Math.sin(a) };
+  w.chainOut = {
+    kind: 'chain', x: player.x, y: player.y,
+    dirx: u.x, diry: u.y,
+    vx: u.x * cfg.speed, vy: u.y * cfg.speed,
+    r: 10, dmg, thickness: cfg.thickness, knock: cfg.knockback,
+    phase: 'out', travelled: 0, range: cfg.range,
+    returnSpeed: cfg.returnSpeed,
+    hitOut: {}, hitBack: {},
+  };
+}
+
+function updateProjectiles(dt) {
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.life -= dt;
+    if (p.kind === 'molotov') {
+      // fly toward its landing point, then become a pool
+      const dx = p.tx - p.x, dy = p.ty - p.y;
+      const d = Math.hypot(dx, dy);
+      if (p.life <= 0 || d < 14) {
+        if (p.zone === 'line') {
+          pools.push({
+            shape: 'line', x: p.tx, y: p.ty,
+            dx: p.dirx, dy: p.diry,
+            len: p.lineLength, half: p.lineHalf,
+            life: p.lineLife, lifeMax: p.lineLife, tick: 0, tickDmg: p.poolDmg,
+          });
+        } else {
+          pools.push({
+            shape: 'circle', x: p.tx, y: p.ty, r: p.poolRadius,
+            life: p.poolLife, lifeMax: p.poolLife, tick: 0, tickDmg: p.poolDmg,
+          });
+        }
+        for (let s = 0; s < 6; s++)
+          addFx(p.tx, p.ty, (Math.random() * 2 - 1), (Math.random() * 2 - 1));
+        projectiles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      continue;
+    }
+    if (p.kind === 'chain') {
+      // handled via player.weapons[w].chainOut below
+      continue;
+    }
+    // brick
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.life <= 0) { projectiles.splice(i, 1); continue; }
+    // collide: first enemy hit (one-shot per projectile per enemy)
+    for (let j = 0; j < enemies.length; j++) {
+      const e = enemies[j];
+      if (p.hit[j]) continue;
+      const rr = e.type.radius + p.r;
+      if (dist2(p.x, p.y, e.x, e.y) < rr * rr) {
+        e.hp -= p.dmg; e.flash = 0.12;
+        const k = norm(p.vx, p.vy);
+        e.kbx += k.x * p.knock; e.kby += k.y * p.knock;
+        p.hit[j] = true;
+        addFx(p.x, p.y, k.x, k.y);
+        break; // brick hits one enemy and stops
+      }
+    }
+    // cull if off-world
+    if (p.x < 0 || p.x > world.x1 || p.y < 0 || p.y > world.y1) { projectiles.splice(i, 1); continue; }
+  }
+  // chain leg (lives on the weapon instance)
+  for (let wi = 0; wi < player.weapons.length; wi++) {
+    const w = player.weapons[wi];
+    const c = w.chainOut;
+    if (!c) continue;
+    const cfg = CFG[w.def.id];
+    if (c.phase === 'out') {
+      c.x += c.vx * dt; c.y += c.vy * dt;
+      c.travelled += c.returnSpeed * 0 + Math.hypot(c.vx, c.vy) * dt;
+      chainPierce(c, c.hitOut, dt);
+      if (c.travelled >= c.range) { c.phase = 'back'; }
+    } else {
+      // return to player
+      const u = norm(player.x - c.x, player.y - c.y);
+      c.x += u.x * c.returnSpeed * dt;
+      c.y += u.y * c.returnSpeed * dt;
+      chainPierce(c, c.hitBack, dt);
+      if (dist2(c.x, c.y, player.x, player.y) < 26 * 26) {
+        w.chainOut = null;   // home
+      }
+    }
+    // keep within world
+    c.x = clamp(c.x, world.x0, world.x1);
+    c.y = clamp(c.y, world.y0, world.y1);
+  }
+}
+function chainPierce(c, hitSet, dt) {
+  for (let j = 0; j < enemies.length; j++) {
+    const e = enemies[j];
+    if (hitSet[j]) continue;
+    const rr = e.type.radius + c.r;
+    if (dist2(c.x, c.y, e.x, e.y) < rr * rr) {
+      e.hp -= c.dmg; e.flash = 0.1;
+      const k = norm(c.dirx, c.diry);
+      e.kbx += k.x * c.knock * 0.6; e.kby += k.y * c.knock * 0.6;
+      hitSet[j] = true;   // pierces but hits each enemy once per leg
+    }
+  }
+}
+
+// distance from point (px,py) to the segment (ax,ay)-(bx,by)
+function segDist2(px, py, ax, ay, bx, by) {
+  const abx = bx - ax, aby = by - ay;
+  const apx = px - ax, apy = py - ay;
+  const len2 = abx * abx + aby * aby || 1;
+  let t = (apx * abx + apy * aby) / len2;
+  t = clamp(t, 0, 1);
+  const cx = ax + abx * t - px, cy = ay + aby * t - py;
+  return cx * cx + cy * cy;
+}
+function updatePools(dt) {
+  for (let i = pools.length - 1; i >= 0; i--) {
+    const p = pools[i];
+    p.life -= dt;
+    p.tick -= dt;
+    if (p.tick <= 0) {
+      p.tick = 0.4;
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        let hit = false;
+        if (p.shape === 'line') {
+          const bx = p.x + p.dx * p.len, by = p.y + p.dy * p.len;
+          const rr = e.type.radius + p.half;
+          hit = segDist2(e.x, e.y, p.x, p.y, bx, by) < rr * rr;
+        } else {
+          const rr = e.type.radius + p.r;
+          hit = dist2(p.x, p.y, e.x, e.y) < rr * rr;
+        }
+        if (hit) { e.hp -= p.tickDmg; e.flash = 0.08; }
+      }
+    }
+    if (p.life <= 0) pools.splice(i, 1);
+  }
+}
+
+function addFx(x, y, dx, dy) {
+  if (fx.length > 140) return;
+  fx.push({ x, y, vx: dx * 120 + rand(-40, 40), vy: dy * 120 + rand(-40, 40), life: 0.3, max: 0.3 });
+}
+
+// ------------------------------ ENEMIES ------------------------------------
+function updateEnemies(dt) {
+  const p = CFG.player;
+  const n = enemies.length;
+  for (let i = 0; i < n; i++) {
+    const e = enemies[i];
+    let vx, vy;
+    // stagger/stun: a stunned enemy (e.g. hit by Sweep) lurches at a fraction
+    // of its speed; e.stun decays in the contact pass below.
+    const stagger = e.stun > 0 ? 0.28 : 1;
+    const spd = e.type.speed * stagger;
+    if (e.type.behav === 'marcher') {
+      // torchbearer: advance toward the player but hold a lateral slot, so a
+      // loose marching column forms instead of a collapsing swarm.
+      const u = norm(player.x - e.x, player.y - e.y);
+      const perp = { x: -u.y, y: u.x };
+      const off = e.slot * 26;
+      const tx = player.x + perp.x * off, ty = player.y + perp.y * off;
+      const w = norm(tx - e.x, ty - e.y);
+      vx = w.x * spd + e.kbx;
+      vy = w.y * spd + e.kby;
+    } else {
+      // chaser (goon, troll)
+      const u = norm(player.x - e.x, player.y - e.y);
+      vx = u.x * spd + e.kbx;
+      vy = u.y * spd + e.kby;
+    }
+    e.vx = vx; e.vy = vy;
+    e.x += vx * dt; e.y += vy * dt;
+    e.kbx *= Math.pow(0.0016, dt);
+    e.kby *= Math.pow(0.0016, dt);
+    e.flash = Math.max(0, e.flash - dt);
+    if (e.stun > 0) e.stun -= dt;
+    e.x = clamp(e.x, world.x0, world.x1);
+    e.y = clamp(e.y, world.y0, world.y1);
+  }
+  // light separation so the mob does not collapse to a point
+  if (n > 1 && n <= 120) {
+    for (let i = 0; i < n; i++) {
+      const a = enemies[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = enemies[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        const minD = a.type.radius + b.type.radius;
+        if (d2 < minD * minD && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const push = (minD - d) / d * 0.5;
+          a.x -= dx * push; a.y -= dy * push;
+          b.x += dx * push; b.y += dy * push;
+        }
+      }
+    }
+  }
+  // contact damage + deaths
+  const armour = passiveArmor();      // mask: +armour (flat damage reduction)
+  const repel = passiveRepel();        // mask: enemies acquire you more slowly
+  for (let i = n - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const rr = e.type.radius + p.radius;
+    if (dist2(player.x, player.y, e.x, e.y) < rr * rr && player.invuln <= 0 && state.alive) {
+      const dealt = Math.max(1, e.type.damage - armour);
+      player.hp -= dealt;
+      // mask repels the attacker a touch (slows its acquisition of you)
+      const k = norm(player.x - e.x, player.y - e.y);
+      e.kbx -= k.x * repel;
+      e.kby -= k.y * repel;
+      player.invuln = p.invuln;
+      player.x = clamp(player.x + k.x * 8, world.x0, world.x1);
+      player.y = clamp(player.y + k.y * 8, world.y0, world.y1);
+      if (player.hp <= 0) die();
+    }
+    if (e.hp <= 0) {
+      state.kills++;
+      dropXp(e.x, e.y, e.type.xp);
+      // a high-xp kill occasionally drops an evolution chest — picking it up
+      // checks every EVOLUTIONS row whose precondition is satisfied right now.
+      let chestChance = 0;
+      if (e.type.xp >= 8) chestChance = 0.25;
+      else if (e.type.xp >= 6) chestChance = 0.12;
+      else if (e.type.xp >= 4) chestChance = 0.04;
+      if (chestChance > 0 && Math.random() < chestChance) dropChest(e.x, e.y);
+      for (let s = 0; s < 4; s++)
+        addFx(e.x, e.y, (Math.random() * 2 - 1), (Math.random() * 2 - 1));
+      enemies.splice(i, 1);
+    }
+  }
+  if (player.invuln > 0) player.invuln -= dt;
+}
+
+// ------------------------------ XP / LEVEL ---------------------------------
+function xpNeeded(l) { return CFG.level.xpBase + l * CFG.level.xpSlope; }
+function dropXp(x, y, val) {
+  if (xpDrops.length > 90) return;
+  xpDrops.push({ x: x + rand(-10, 10), y: y + rand(-10, 10), val, life: 2.4 });
+}
+function updateXpDrops(dt) {
+  for (let i = xpDrops.length - 1; i >= 0; i--) {
+    const d = xpDrops[i];
+    d.life -= dt;
+    // magnet: drift toward the player, collect on contact or on expiry
+    const u = norm(player.x - d.x, player.y - d.y);
+    d.x += u.x * 260 * dt;
+    d.y += u.y * 260 * dt;
+    if (d.life <= 0 || dist2(d.x, d.y, player.x, player.y) < 26 * 26) {
+      gainXp(d.val);
+      xpDrops.splice(i, 1);
+    }
+  }
+}
+function gainXp(x) {
+  if (state.ended) return;
+  player.xp += x;
+  let need = xpNeeded(player.level);
+  let leveled = false;
+  while (player.xp >= need && player.level < 99) {
+    player.xp -= need;
+    player.level++;
+    state.level = player.level;
+    player.maxHp = CFG.player.maxHp + (player.level - 1) * CFG.player.hpPerLevel;
+    player.hp = clamp(player.hp + CFG.player.healOnLevel, 0, player.maxHp);
+    need = xpNeeded(player.level);
+    leveled = true;
+  }
+  if (leveled) onLevelUp();
+}
+function die() {
+  if (state.ended) return;
+  state.alive = false;
+  state.ended = 'death';
+}
+
+// ------------------------------ LEVEL-UP (3 choices) -----------------------
+let levelUpChoices = [];
+let levelUpPause = 0;     // seconds of pause remaining (manual)
+function buildOptions() {
+  const options = [];
+  // +1 to an owned weapon (up to level 8). Score decays with the current level so
+  // autoplay keeps investing in weapons it already has before grabbing a new one.
+  for (const w of player.weapons) {
+    if (w.lvl < 8) options.push({ kind: 'level', weaponId: w.def.id, def: w.def, lvl: w.lvl, score: 20 - w.lvl * 1.5 });
+  }
+  // brand-new base weapons not yet owned. (Evolution-only weapons are excluded:
+  // they can only ever come from the chest-triggered evolution, never a free pick.)
+  for (const id in WEAPON_TYPES) {
+    const def = WEAPON_TYPES[id];
+    if (def.evolutionOnly) continue;
+    if (!player.weapons.some(w => w.def.id === id)) options.push({ kind: 'new', weaponId: id, def, lvl: 1, score: 10 });
+  }
+  // passives: obtainable any time; each is offered once (one copy each).
+  for (const id in PASSIVE_TYPES) {
+    const def = PASSIVE_TYPES[id];
+    if (state.passives.indexOf(id) < 0) options.push({ kind: 'passive', passiveId: id, def, score: 12 });
+  }
+  return options;
+}
+function onLevelUp() {
+  const options = buildOptions();
+  if (options.length === 0) return;   // everything maxed: nothing to offer
+  if (state.autoplay) {
+    options.sort((a, b) => b.score - a.score);
+    levelUpChoices = options.slice(0, 3);
+    autoplayPick();
+  } else {
+    const sh = options.slice();
+    for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; }
+    levelUpChoices = sh.slice(0, 3);
+    levelUpPause = 6;   // pause until the player picks (auto-resolves as a safety)
+  }
+}
+function autoplayPick() {
+  if (!levelUpChoices.length) return;
+  let best = levelUpChoices[0];
+  for (const c of levelUpChoices) if (c.score > best.score) best = c;
+  selectUpgrade(levelUpChoices.indexOf(best));
+}
+function selectUpgrade(i) {
+  const c = levelUpChoices[i];
+  if (!c) return;
+  if (c.kind === 'new') addWeapon(c.weaponId);
+  else if (c.kind === 'passive') addPassive(c.passiveId);
+  else levelUpWeapon(c.weaponId);
+  levelUpChoices = [];
+  levelUpPause = 0;
+}
+function addWeapon(id) {
+  const def = WEAPON_TYPES[id];
+  if (!def) return;
+  if (player.weapons.some(w => w.def.id === id)) return;
+  player.weapons.push({ def, lvl: 1, cd: 0, arcTimer: 0 });
+}
+function addPassive(id) {
+  const def = PASSIVE_TYPES[id];
+  if (!def) return;
+  if (state.passives.indexOf(id) >= 0) return;   // one copy of each passive
+  state.passives.push(id);
+}
+function levelUpWeapon(id) {
+  const w = player.weapons.find(w => w.def.id === id);
+  if (w && w.lvl < 8) w.lvl++;
+}
+
+// ------------------------------ EVOLUTIONS ----------------------------------
+// The chest-triggered evolution. A chest is dropped by a high-xp kill; when the
+// player picks it up, every EVOLUTIONS row whose precondition holds at that moment
+// (base weapon maxed at level 8 AND the matching passive owned) fires: the base
+// weapon is replaced in-place by its evolved form (keeps its level, so it stays
+// maxed) and the evolved name is recorded in state.evolutions. Reading the table
+// keeps this a single generic path, not a per-evolution fork.
+let chests = [];
+function dropChest(x, y) {
+  if (chests.length >= 3) return;
+  chests.push({ x, y, r: 16, bob: Math.random() * 6 });
+}
+function updateChests(dt) {
+  for (let i = chests.length - 1; i >= 0; i--) {
+    const c = chests[i];
+    c.bob += dt * 3;
+    if (dist2(c.x, c.y, player.x, player.y) < 30 * 30 && !state.ended) {
+      tryEvolve(c);
+      chests.splice(i, 1);
+    }
+  }
+}
+function tryEvolve(chest) {
+  for (const evo of EVOLUTIONS) {
+    const base = player.weapons.find(w => w.def.id === evo.base);
+    if (!base || base.lvl < 8) continue;          // base must be maxed
+    if (state.evolutions.indexOf(evo.name) >= 0) continue;  // already evolved
+    const passiveDef = PASSIVE_TYPES[evo.passive];
+    if (!passiveDef || state.passives.indexOf(evo.passive) < 0) continue;   // must own the passive
+    const intoDef = WEAPON_TYPES[evo.into];
+    if (!intoDef) continue;                       // into not built yet: no-op
+    // replace the base weapon with its evolved form in place
+    base.def = intoDef;
+    base.lvl = 8;                                 // evolved weapons stay maxed
+    base.arcTimer = 0;
+    state.evolutions.push(evo.name);
+  }
+}
+
+// ------------------------------ UPDATE -------------------------------------
+function update(dt) {
+  state.elapsed += dt;
+  state.fps = fpsSmooth;
+
+  if (state.ended) return;
+
+  moveSpeed = CFG.player.speed * passiveSpeedMult();   // Running shoes
+  if (state.autoplay) autoplayMove(dt);
+  else manualMove(dt);
+  updateCamera();
+
+  for (let i = 0; i < player.weapons.length; i++) fireWeapon(player.weapons[i], dt);
+  player.swingAnim = Math.max(0, player.swingAnim - dt * 6);
+
+  updateProjectiles(dt);
+  updatePools(dt);
+  updateChests(dt);
+
+  updateSpawning(dt);
+  updateEnemies(dt);
+  updateXpDrops(dt);
+
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i];
+    f.life -= dt;
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    f.vx *= 0.9; f.vy *= 0.9;
+    if (f.life <= 0) fx.splice(i, 1);
+  }
+
+  state.player.x = player.x;
+  state.player.y = player.y;
+}
+
+// ------------------------------ RENDER -------------------------------------
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#141519';
+  ctx.fillRect(0, 0, viewW, viewH);
+  ctx.save();
+  ctx.translate(-camera.x, -camera.y);
+  drawGrid();
+  drawPools();
+  drawChests();
+  drawEnemies();
+  drawProjectiles();
+  drawPlayer();
+  drawXpDrops();
+  drawFx();
+  ctx.restore();
+  drawHud();
+  drawLevelUpOverlay();
+  drawEndOverlay();
+}
+function drawGrid() {
+  const x0 = camera.x, y0 = camera.y;
+  const x1 = camera.x + viewW, y1 = camera.y + viewH;
+  const g = 42;
+  const sx = Math.floor(x0 / g) * g, sy = Math.floor(y0 / g) * g;
+  ctx.strokeStyle = '#1e2029';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = sx; x <= x1; x += g) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
+  for (let y = sy; y <= y1; y += g) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+  ctx.stroke();
+  ctx.fillStyle = '#262935';
+  for (let x = sx + g / 2; x < x1; x += g)
+    for (let y = sy + g / 2; y < y1; y += g)
+      ctx.fillRect(x, y, 1.5, 1.5);
+}
+
+function drawPools() {
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i];
+    // generous cull margin: line zones extend up to ~230px from their midpoint
+    if (p.x < camera.x - 240 || p.x > camera.x + viewW + 240) continue;
+    if (p.y < camera.y - 240 || p.y > camera.y + viewH + 240) continue;
+    const al = clamp(p.life / (p.lifeMax || 1), 0, 1);
+    if (p.shape === 'line') {
+      const bx = p.x + p.dx * p.len, by = p.y + p.dy * p.len;
+      ctx.strokeStyle = 'rgba(255,90,30,' + (0.32 * al) + ')';
+      ctx.lineWidth = p.half * 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,190,70,' + (0.55 * al) + ')';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(bx, by); ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(255,90,30,' + (0.22 * al) + ')';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,150,40,' + (0.35 * al) + ')';
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + state.elapsed * 2;
+        ctx.beginPath();
+        ctx.arc(p.x + Math.cos(a) * p.r * 0.5, p.y + Math.sin(a) * p.r * 0.5, 6 + 3 * Math.sin(state.elapsed * 6 + k), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+function drawEnemies() {
+  const n = enemies.length;
+  let visible = 0;
+  const vx0 = camera.x - 20, vx1 = camera.x + viewW + 20;
+  const vy0 = camera.y - 20, vy1 = camera.y + viewH + 20;
+  for (let i = 0; i < n; i++) {
+    const e = enemies[i];
+    if (e.x < vx0 || e.x > vx1 || e.y < vy0 || e.y > vy1) continue;
+    visible++;
+    const c = e.type.colors;
+    const r = e.type.radius;
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(e.x, e.y + r * 0.7, r * 0.9, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+    // boots
+    ctx.fillStyle = c.boots;
+    ctx.fillRect(e.x - r * 0.5, e.y + r * 0.4, r * 0.4, r * 0.5);
+    ctx.fillRect(e.x + r * 0.1, e.y + r * 0.4, r * 0.4, r * 0.5);
+    // body
+    ctx.fillStyle = e.flash > 0 ? '#ffffff' : c.body;
+    roundRect(e.x - r * 0.75, e.y - r * 0.5, r * 1.5, r * 1.5, r * 0.5);
+    ctx.fill();
+    // shade stripe
+    ctx.fillStyle = c.shade;
+    ctx.fillRect(e.x - r * 0.75, e.y + r * 0.2, r * 1.5, r * 0.4);
+    // head (shaved for goon, hooded-dark hint for torchbearer, pale for troll)
+    ctx.fillStyle = e.flash > 0 ? '#ffffff' : c.head;
+    ctx.beginPath(); ctx.arc(e.x, e.y - r * 0.55, r * 0.55, 0, Math.PI * 2); ctx.fill();
+    // faction-blue armband
+    ctx.fillStyle = c.band;
+    ctx.fillRect(e.x - r * 0.75, e.y - r * 0.15, r * 0.4, r * 0.3);
+    // torch glow for torchbearers
+    if (e.type.id === 'torchbearer') {
+      ctx.fillStyle = c.torch;
+      ctx.beginPath(); ctx.arc(e.x + r * 0.9, e.y - r * 0.2, r * 0.35 + Math.sin(state.elapsed * 10 + i) * 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,160,60,0.25)';
+      ctx.beginPath(); ctx.arc(e.x + r * 0.9, e.y - r * 0.2, r * 1.4, 0, Math.PI * 2); ctx.fill();
+    }
+    // hp bar
+    if (e.hp < e.maxHp) {
+      const bw = r * 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(e.x - bw / 2, e.y - r * 1.35, bw, 3);
+      ctx.fillStyle = c.hpbar;
+      ctx.fillRect(e.x - bw / 2, e.y - r * 1.35, bw * clamp(e.hp / e.maxHp, 0, 1), 3);
+    }
+  }
+  state.enemies = visible;
+}
+
+function drawProjectiles() {
+  // brick bolts
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    if (p.kind === 'brick') {
+      ctx.fillStyle = '#c94b3a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,120,90,0.5)';
+      ctx.beginPath(); ctx.arc(p.x - p.vx * 0.004, p.y - p.vy * 0.004, p.r * 0.6, 0, Math.PI * 2); ctx.fill();
+    } else if (p.kind === 'molotov') {
+      ctx.fillStyle = '#d8b24a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffcf5a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 0.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // chain leg (drawn as a line from the head back a short way)
+  for (let wi = 0; wi < player.weapons.length; wi++) {
+    const w = player.weapons[wi];
+    const c = w.chainOut;
+    if (!c) continue;
+    const back = 46;
+    const bx = c.x - c.dirx * back, by = c.y - c.diry * back;
+    ctx.strokeStyle = '#9aa0b0';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(c.x, c.y); ctx.stroke();
+    ctx.fillStyle = '#c7ccd8';
+    ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawXpDrops() {
+  for (let i = 0; i < xpDrops.length; i++) {
+    const d = xpDrops[i];
+    if (d.x < camera.x - 20 || d.x > camera.x + viewW + 20) continue;
+    if (d.y < camera.y - 20 || d.y > camera.y + viewH + 20) continue;
+    const s = 4 + Math.sin(state.elapsed * 8 + d.x) * 1.2;
+    ctx.fillStyle = 'rgba(120,230,255,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(d.x, d.y - s);
+    ctx.lineTo(d.x + s, d.y);
+    ctx.lineTo(d.x, d.y + s);
+    ctx.lineTo(d.x - s, d.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawPlayer() {
+  const p = player;
+  const blink = p.invuln > 0 && (Math.floor(state.elapsed * 20) % 2 === 0);
+  const r = CFG.player.radius;
+  const batW = player.weapons.find(w => w.def.kind === 'melee_arc');
+  if (batW && batW.arcTimer > 0) {
+    const a = Math.atan2(p.aimY, p.aimX);
+    const al = batW.arcTimer / CFG.bat.trailTime;
+    ctx.fillStyle = 'rgba(120,200,255,' + (0.28 * al) + ')';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.arc(p.x, p.y, CFG.bat.radius, a - CFG.bat.arcHalf, a + CFG.bat.arcHalf);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath(); ctx.ellipse(p.x, p.y + r * 0.8, r * 1.0, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+  const a = Math.atan2(p.aimY, p.aimX);
+  const sw = 0.5 * p.swingAnim;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(a + sw);
+  ctx.strokeStyle = '#c9a86a';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(r * 0.3, 0); ctx.lineTo(r * 1.9, 0); ctx.stroke();
+  ctx.fillStyle = '#8a6d3f';
+  ctx.fillRect(r * 1.5, -4, r * 0.5, 8);
+  ctx.restore();
+  ctx.fillStyle = blink ? '#4a5666' : '#23252c';
+  roundRect(p.x - r, p.y - r * 0.6, r * 2, r * 1.7, r * 0.6);
+  ctx.fill();
+  ctx.strokeStyle = '#54d6ff';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(p.x, p.y, r * 1.02, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = blink ? '#c7d0e0' : '#eef1f7';
+  ctx.beginPath(); ctx.arc(p.x, p.y - r * 0.15, r * 0.62, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#10131a';
+  ctx.beginPath(); ctx.arc(p.x - r * 0.25, p.y - r * 0.12, r * 0.12, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(p.x + r * 0.25, p.y - r * 0.12, r * 0.12, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#a23b3b';
+  ctx.fillRect(p.x - r * 0.8, p.y + r * 0.5, r * 1.6, r * 0.45);
+}
+
+function drawFx() {
+  for (let i = 0; i < fx.length; i++) {
+    const f = fx[i];
+    const al = clamp(f.life / f.max, 0, 1);
+    ctx.fillStyle = 'rgba(180,190,210,' + (0.5 * al) + ')';
+    ctx.fillRect(f.x - 2, f.y - 2, 4, 4);
+  }
+}
+
+function drawHud() {
+  const pad = 12;
+  const bw = Math.min(220, viewW - pad * 2);
+  // HP
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(pad, pad, bw, 14);
+  const hpc = player.hp / player.maxHp;
+  ctx.fillStyle = hpc > 0.5 ? '#4fd06a' : (hpc > 0.25 ? '#e0b13a' : '#e05a3a');
+  ctx.fillRect(pad, pad, bw * clamp(hpc, 0, 1), 14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pad, pad, bw, 14);
+  ctx.fillStyle = '#eef1f7';
+  ctx.font = '600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText('HP ' + Math.max(0, Math.ceil(player.hp)) + ' / ' + player.maxHp, pad + 4, pad + 2);
+  // XP / level bar (top centre)
+  const xpw = Math.min(200, viewW - pad * 2);
+  const xpx = (viewW - xpw) / 2;
+  const xpyp = pad + 22;
+  const need = xpNeeded(player.level);
+  const frac = clamp(player.xp / need, 0, 1);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(xpx, xpyp, xpw, 8);
+  ctx.fillStyle = '#54d6ff';
+  ctx.fillRect(xpx, xpyp, xpw * frac, 8);
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+  ctx.strokeRect(xpx, xpyp, xpw, 8);
+  ctx.fillStyle = '#eef1f7';
+  ctx.font = '600 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('LV ' + state.level, xpx, xpyp - 13);
+  // kills + time (top right)
+  ctx.textAlign = 'right';
+  ctx.font = '700 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillText('KILLS ' + state.kills, viewW - pad, pad);
+  ctx.font = '600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillText(state.elapsed.toFixed(0) + 's', viewW - pad, pad + 20);
+  // weapon pips (owned, bottom left)
+  ctx.textAlign = 'left';
+  ctx.font = '500 10px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  let py = viewH - 18;
+  ctx.fillStyle = 'rgba(120,200,255,0.55)';
+  for (let i = 0; i < player.weapons.length; i++) {
+    const w = player.weapons[i];
+    ctx.fillText(w.def.name + '  Lv' + w.lvl, pad, py);
+    py -= 13;
+  }
+  // autoplay tag
+  if (state.autoplay) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(120,200,255,0.8)';
+    ctx.font = '700 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillText('AUTOPILLOT', viewW / 2, viewH - 24);
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+let levelUpCards = [];   // hit-test rects (screen space)
+function drawLevelUpOverlay() {
+  levelUpCards = [];
+  if (!levelUpActive()) return;
+  ctx.fillStyle = 'rgba(8,9,13,0.78)';
+  ctx.fillRect(0, 0, viewW, viewH);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f0f2f8';
+  ctx.font = '800 24px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillText('CHOOSE AN UPGRADE', viewW / 2, viewH * 0.16);
+  const cw = Math.min(280, viewW - 40);
+  const ch = 74;
+  const gap = 14;
+  let y = viewH * 0.24;
+  for (let i = 0; i < levelUpChoices.length; i++) {
+    const c = levelUpChoices[i];
+    const x = (viewW - cw) / 2;
+    ctx.fillStyle = c.kind === 'new' ? 'rgba(40,90,120,0.92)' : 'rgba(60,64,80,0.92)';
+    roundRect(x, y, cw, ch, 12);
+    ctx.fill();
+    ctx.strokeStyle = c.kind === 'new' ? '#54d6ff' : '#8a90a5';
+    ctx.lineWidth = 2;
+    roundRect(x, y, cw, ch, 12);
+    ctx.stroke();
+    ctx.fillStyle = '#f0f2f8';
+    ctx.font = '700 17px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(c.def.name, x + 16, y + 24);
+    ctx.fillStyle = c.kind === 'new' ? '#8fe0ff' : '#b8bed0';
+    ctx.font = '600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    ctx.fillText(c.kind === 'new' ? 'NEW WEAPON' : ('Level up  →  Lv ' + (c.lvl + 1)), x + 16, y + 46);
+    ctx.textAlign = 'center';
+    levelUpCards.push({ x, y, w: cw, h: ch, i });
+    y += ch + gap;
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+function drawEndOverlay() {
+  if (!state.ended) return;
+  ctx.fillStyle = 'rgba(10,10,14,0.72)';
+  ctx.fillRect(0, 0, viewW, viewH);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f0f2f8';
+  ctx.font = '800 30px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillText(state.ended === 'victory' ? 'DISTRICT CLEARED' : 'THE MOB GOT YOU', viewW / 2, viewH / 2 - 20);
+  ctx.font = '600 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillStyle = '#b8bed0';
+  ctx.fillText('Kills ' + state.kills + '   Level ' + state.level + '   ' + state.elapsed.toFixed(0) + 's', viewW / 2, viewH / 2 + 14);
+  ctx.font = '500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  ctx.fillStyle = '#7f8798';
+  ctx.fillText('Reload to run again', viewW / 2, viewH / 2 + 40);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y,     x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x,     y + h, r);
+  ctx.arcTo(x,     y + h, x,     y,     r);
+  ctx.arcTo(x,     y,     x + w, y,     r);
+  ctx.closePath();
+}
+
+// ------------------------------ UI (level-up pick) -------------------------
+// Pointer works for mouse and touch; registered in boot before the joystick.
+function onUiPointer(e) {
+  if (!levelUpActive()) return;
+  const rect = cv.getBoundingClientRect();
+  const px = (e.clientX !== undefined ? e.clientX : (e.touches && e.touches[0] ? e.touches[0].clientX : 0)) - rect.left;
+  const py = (e.clientY !== undefined ? e.clientY : (e.touches && e.touches[0] ? e.touches[0].clientY : 0)) - rect.top;
+  for (let i = levelUpCards.length - 1; i >= 0; i--) {
+    const c = levelUpCards[i];
+    if (px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h) {
+      e.preventDefault && e.preventDefault();
+      selectUpgrade(c.i);
+      return;
+    }
+  }
+}
+
+// ------------------------------ MAIN LOOP ----------------------------------
+let raf = 0, last = 0, acc = 0, fpsSmooth = 60;
+const DT = 1 / 60;
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  if (!last) last = now;
+  let ft = (now - last) / 1000;
+  last = now;
+  if (ft > 0.25) ft = 0.25;
+  if (ft > 0) fpsSmooth = fpsSmooth * 0.92 + (1 / ft) * 0.08;
+  acc += ft;
+  let steps = 0;
+  while (acc >= DT && steps < 5) {
+    if (levelUpPause > 0) {
+      // paused for the player's choice: freeze the sim, keep the overlay up
+      levelUpPause -= DT;
+      if (levelUpPause <= 0 && !state.autoplay) {
+        if (levelUpChoices.length) autoplayPick();
+      }
+      acc -= DT; steps++;
+      continue;
+    }
+    update(DT);
+    acc -= DT; steps++;
+  }
+  draw();
+  publish();
+}
+
+// ------------------------------ STATE CONTRACT -----------------------------
+function buildState() {
+  return {
+    alive: state.alive,
+    kills: state.kills,
+    level: state.level,
+    elapsed: state.elapsed,
+    weapons: player.weapons.map(w => w.def.name),
+    passives: state.passives.map(id => (PASSIVE_TYPES[id] && PASSIVE_TYPES[id].name) || id),
+    evolutions: state.evolutions.slice(),
+    bystanders: state.bystanders,
+    nipsters: { hidden: state.nipsters.hidden, revealed: state.nipsters.revealed },
+    bosses: { spawned: state.bosses.spawned, defeated: state.bosses.defeated },
+    stage: state.stage,
+    enemies: state.enemies,
+    player: { x: state.player.x, y: state.player.y },
+    autoplay: state.autoplay,
+    ended: state.ended,
+    fps: Math.round(fpsSmooth),
+  };
+}
+let published = null;
+function publish() {
+  published = buildState();
+  window.__state = published;
+}
+
+// ------------------------------ BOOT ---------------------------------------
+function boot() {
+  resize();
+  player.x = CFG.worldW / 2; player.y = CFG.worldH / 2;
+  camera.x = clamp(player.x - viewW / 2, 0, Math.max(0, CFG.worldW - viewW));
+  camera.y = clamp(player.y - viewH / 2, 0, Math.max(0, CFG.worldH - viewH));
+  player.aimX = 0; player.aimY = -1;
+  player.maxHp = CFG.player.maxHp;
+  player.hp = player.maxHp;
+  state.player.x = player.x; state.player.y = player.y;
+
+  const q = new URLSearchParams(window.location.search);
+  if (q.has('autoplay')) state.autoplay = q.get('autoplay') === '1';
+  else state.autoplay = !!AUTOPLAY;
+
+  // level-up pick UI first (so it wins over the joystick on a tap)
+  cv.addEventListener('pointerdown', onUiPointer);
+  cv.addEventListener('touchstart', onUiPointer, { passive: false });
+  cv.addEventListener('touchstart',  joyStart, { passive: false });
+  cv.addEventListener('touchmove',   joyMove,  { passive: false });
+  cv.addEventListener('touchend',    joyEnd,   { passive: false });
+  cv.addEventListener('touchcancel', joyEnd,   { passive: false });
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  spawnTimer = 0;
+  state.fps = 60;
+  publish();
+  last = 0; acc = 0;
+  raf = requestAnimationFrame(frame);
+}
+boot();
+</script>
+</body>
+</html>

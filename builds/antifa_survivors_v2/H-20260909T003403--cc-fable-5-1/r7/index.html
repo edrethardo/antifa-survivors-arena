@@ -1,0 +1,3928 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111114">
+<title>Antifa Survivors</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #111114; }
+  body {
+    position: fixed; inset: 0;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    overscroll-behavior: none;
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+  }
+  canvas { display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+'use strict';
+// =====================================================================
+//  ANTIFA SURVIVORS  --  round 7: feel, sound, screens and a sharper autoplay
+//  FEEL: burst() particles on hit / death / pickup, addShake() on heavy hits, damage numbers
+//  merged per unit, a hurt vignette, and a procedural WebAudio layer (the SOUNDS table is
+//  rendered by playSound(); the context is created on the first user gesture and can never
+//  throw into the game loop). Plain index.html runs an attract-mode demo under the title
+//  screen; death and victory show a run summary and remember the best run in localStorage.
+//  STAGES (districts) scale the wave table and put a boss on a podium once the stage clock
+//  passes `bossAt`. Bosses are ENEMY_TYPES rows run by one generic `podium` behaviour: the
+//  row's data decides the pattern (amps + spawn for Der Redner, orders + aides for Die
+//  Funktionärin). The last boss's death ends the run in victory; the player's death in death.
+//  Six passives feed a shared modifier table read by every weapon stat; elites drop
+//  chests; opening a chest with a maxed weapon + its paired passive swaps that weapon
+//  for its evolved form (a row in EVOLUTIONS pointing at another WEAPONS row).
+//  Every unit (enemy, bystander, ally) lives in one list with a per-instance
+//  `faction`; systems filter on faction, so a unit can change sides in place.
+//  Everything gameplay-related is declared as DATA (tables of plain
+//  objects) and executed by generic systems keyed on family / behavior /
+//  sprite ids. Later rounds add rows to the tables, not special cases.
+// =====================================================================
+
+const DT = 1 / 60;        // fixed simulation step
+const MAX_STEPS = 5;      // max sim steps per rendered frame
+const TAU = Math.PI * 2;
+const MAX_WEAPON_LEVEL = 8;
+const WEAPON_SLOTS = 12;      // all twelve can be carried at once
+const PASSIVE_SLOTS = 6;
+// chests: dropped by elites (ENEMY_TYPES[].chest chance); pity timers keep them coming
+const CHEST = { pickup: 22, max: 4, minGap: 12, pityEvery: 30, readyPity: 10 };
+const PARTICLE_MAX = 360, TEXT_MAX = 60;
+const SHAKE = { max: 12, decay: 14 };      // screen shake: addShake() adds, step() decays
+
+// ---------------------------------------------------------------------
+//  DATA
+// ---------------------------------------------------------------------
+const PLAYER_DEF = { hp: 100, speed: 150, radius: 12, pickup: 110, regen: 0.8 };
+
+// Weapons: `family` selects the generic behaviour system, `base` are the
+// level-1 stats and `levels[i]` are additive deltas for level i+2.
+// All weapons level 1..8 (7 level rows).
+const WEAPONS = [
+  {
+    id: 'bat', name: 'Baseball bat', family: 'melee_arc', starting: true, aiWeight: 10, glyph: 'B', color: '#8a5a2b',
+    desc: 'Swing in the facing direction. Knocks enemies back.',
+    base: { damage: 12, cooldown: 0.75, arc: 2.0, range: 78, knockback: 260, amount: 1, duration: 0.16, stun: 0 },
+    levels: [
+      { damage: 4,       desc: '+4 damage' },
+      { arc: 0.4,        desc: 'Wider swing' },
+      { amount: 1,       desc: '+1 swing (covers your back)' },
+      { damage: 6,       desc: '+6 damage' },
+      { range: 14,       desc: 'Longer reach' },
+      { cooldown: -0.15, desc: 'Faster swings' },
+      { damage: 10,      desc: '+10 damage' },
+    ],
+  },
+  {
+    id: 'brick', name: 'Brick', family: 'projectile', aiWeight: 9, glyph: 'K', color: '#b5502e', projectile: 'brick',
+    desc: 'Thrown at the nearest enemy. Reliable.',
+    base: { damage: 10, cooldown: 1.0, amount: 1, speed: 430, pierce: 1, radius: 7, knockback: 140, range: 560 },
+    levels: [
+      { amount: 1,       desc: '+1 brick per throw' },
+      { damage: 5,       desc: '+5 damage' },
+      { cooldown: -0.15, desc: 'Throw faster' },
+      { amount: 1,       desc: '+1 brick per throw' },
+      { pierce: 1,       desc: 'Passes through one more enemy' },
+      { damage: 8,       desc: '+8 damage' },
+      { amount: 1, cooldown: -0.1, desc: '+1 brick, throw faster' },
+    ],
+  },
+  {
+    id: 'molotov', name: 'Molotov cocktail', family: 'lob_zone', aiWeight: 9, glyph: 'M', color: '#f08a2a', projectile: 'molotov', zone: 'fire',
+    desc: 'Thrown in an arc. Shatters into a burning pool.',
+    base: { damage: 3, cooldown: 2.8, amount: 1, radius: 46, duration: 2.6, tick: 0.25, range: 210, flight: 0.7 },
+    levels: [
+      { damage: 1,       desc: '+1 burn damage per tick' },
+      { radius: 8,       desc: 'Bigger pool' },
+      { amount: 1,       desc: '+1 bottle' },
+      { duration: 0.8,   desc: 'Burns longer' },
+      { damage: 1,       desc: '+1 burn damage per tick' },
+      { radius: 10, cooldown: -0.3, desc: 'Bigger pool, throw faster' },
+      { amount: 1, damage: 1, desc: '+1 bottle, +1 burn' },
+    ],
+  },
+  {
+    id: 'chain', name: 'Chain', family: 'boomerang', aiWeight: 8, glyph: 'C', color: '#b8bcc8', projectile: 'chain',
+    desc: 'Thrown out and back. Pierces everything both ways.',
+    base: { damage: 9, cooldown: 1.7, amount: 1, speed: 380, range: 230, radius: 13, knockback: 90 },
+    levels: [
+      { damage: 4,       desc: '+4 damage' },
+      { range: 40,       desc: 'Thrown further' },
+      { amount: 1,       desc: '+1 chain' },
+      { damage: 5,       desc: '+5 damage' },
+      { speed: 60, cooldown: -0.2, desc: 'Faster throw and recovery' },
+      { amount: 1,       desc: '+1 chain' },
+      { damage: 8, range: 40, desc: '+8 damage, thrown further' },
+    ],
+  },
+  {
+    id: 'banner', name: 'Banner', family: 'orbit', aiWeight: 9, defensive: true, glyph: 'F', color: '#c8202a',
+    desc: 'Orbits you for a while. Sweeps and knocks enemies back.',
+    base: { damage: 9, cooldown: 4.2, amount: 1, range: 68, speed: 3.2, duration: 2.8, radius: 15, knockback: 240, tick: 0.45, stun: 0 },
+    levels: [
+      { amount: 1,       desc: '+1 banner' },
+      { damage: 4,       desc: '+4 damage' },
+      { duration: 0.7,   desc: 'Orbits longer' },
+      { speed: 0.6, range: 8, desc: 'Spins faster and wider' },
+      { amount: 1,       desc: '+1 banner' },
+      { damage: 6,       desc: '+6 damage' },
+      { duration: 0.9, cooldown: -0.6, desc: 'Orbits longer, returns sooner' },
+    ],
+  },
+  {
+    id: 'megaphone', name: 'Megaphone', family: 'aura', aiWeight: 9, glyph: 'V', color: '#f2d04a',
+    desc: 'Constant shouting aura. Damages, repels and staggers.',
+    base: { damage: 2.5, cooldown: 0.5, radius: 66, knockback: 55, stun: 0.12 },
+    levels: [
+      { radius: 8,       desc: 'Bigger aura' },
+      { damage: 1,       desc: '+1 damage' },
+      { cooldown: -0.06, desc: 'Shouts faster' },
+      { radius: 10,      desc: 'Bigger aura' },
+      { damage: 1.5,     desc: '+1.5 damage' },
+      { knockback: 30, stun: 0.06, desc: 'Stronger stagger' },
+      { radius: 12, damage: 1.5, desc: 'Bigger aura, +1.5 damage' },
+    ],
+  },
+  {
+    id: 'paint', name: 'Paint bomb', family: 'random_zone', aiWeight: 7, glyph: 'P', color: '#e04ea8', projectile: 'paintbomb', zone: 'paint',
+    desc: 'Splatters random nearby ground. Slows and blinds.',
+    base: { damage: 2, cooldown: 3.4, amount: 1, radius: 44, duration: 4.0, tick: 0.5, range: 200, flight: 0.6, slow: 0.5, slowDur: 1.2, blind: 3.0 },
+    levels: [
+      { amount: 1,       desc: '+1 bomb' },
+      { radius: 8,       desc: 'Bigger splatter' },
+      { damage: 1,       desc: '+1 damage per tick' },
+      { duration: 1.2,   desc: 'Lasts longer' },
+      { amount: 1,       desc: '+1 bomb' },
+      { slow: -0.15, cooldown: -0.4, desc: 'Stronger slow, throw faster' },
+      { amount: 1, damage: 1, desc: '+1 bomb, +1 damage' },
+    ],
+  },
+  {
+    id: 'smoke', name: 'Smoke grenade', family: 'self_zone', aiWeight: 6, defensive: true, glyph: 'S', color: '#9aa0ad', projectile: 'smokecan', zone: 'smoke',
+    desc: 'Covering smoke. Enemies inside lose track of you.',
+    base: { damage: 0, cooldown: 7.0, amount: 1, radius: 62, duration: 3.6, tick: 0.15, range: 60, flight: 0.35, lost: 0.6 },
+    levels: [
+      { radius: 10,      desc: 'Bigger cloud' },
+      { duration: 1.0,   desc: 'Lingers longer' },
+      { cooldown: -0.8,  desc: 'Throw more often' },
+      { radius: 10,      desc: 'Bigger cloud' },
+      { amount: 1,       desc: '+1 canister' },
+      { duration: 1.2,   desc: 'Lingers longer' },
+      { radius: 12, cooldown: -0.8, desc: 'Bigger cloud, throw more often' },
+    ],
+  },
+  {
+    id: 'flare', name: 'Flare', family: 'strike_random', aiWeight: 8, glyph: 'L', color: '#ff4a3a',
+    desc: 'Signal flares rain onto random enemies anywhere on screen.',
+    base: { damage: 22, cooldown: 2.4, amount: 1, radius: 36, fall: 0.4, stun: 0.25 },
+    levels: [
+      { amount: 1,       desc: '+1 flare' },
+      { damage: 8,       desc: '+8 damage' },
+      { cooldown: -0.3,  desc: 'Fires faster' },
+      { radius: 8,       desc: 'Bigger burst' },
+      { amount: 1,       desc: '+1 flare' },
+      { damage: 12,      desc: '+12 damage' },
+      { amount: 1, cooldown: -0.3, desc: '+1 flare, fires faster' },
+    ],
+  },
+  {
+    id: 'bloc', name: 'Solidarity bloc', family: 'summon', aiWeight: 9, glyph: 'A', color: '#3a3a44', ally: 'comrade',
+    desc: 'Calls comrades who fight on their own. Stronger together.',
+    base: { damage: 9, cooldown: 6.0, amount: 1, max: 2, duration: 14, hp: 70, scaling: 0.15, speed: 175 },
+    levels: [
+      { max: 1,          desc: '+1 comrade at once' },
+      { damage: 3,       desc: '+3 damage' },
+      { duration: 4,     desc: 'Comrades stay longer' },
+      { amount: 1, max: 1, desc: '+1 per call, +1 at once' },
+      { hp: 40,          desc: 'Tougher comrades' },
+      { damage: 4, scaling: 0.05, desc: '+4 damage, stronger together' },
+      { max: 2, duration: 6, desc: '+2 at once, stay longer' },
+    ],
+  },
+  {
+    id: 'sound', name: 'Sound system', family: 'buff_aura', aiWeight: 7, glyph: 'D', color: '#8a5cff',
+    desc: 'Speaker aura: you and allies inside act faster.',
+    base: { damage: 0, cooldown: 1.2, radius: 120, haste: 0.12 },
+    levels: [
+      { haste: 0.04,     desc: '+4% haste' },
+      { radius: 15,      desc: 'Bigger aura' },
+      { haste: 0.04,     desc: '+4% haste' },
+      { radius: 15,      desc: 'Bigger aura' },
+      { haste: 0.05,     desc: '+5% haste' },
+      { radius: 20,      desc: 'Bigger aura' },
+      { haste: 0.06,     desc: '+6% haste' },
+    ],
+  },
+  {
+    id: 'flyer', name: 'Flyer drop', family: 'proc_convert', aiWeight: 6, glyph: 'Y', color: '#f4f0e6', ally: 'defector',
+    desc: 'Leaflets: now and then a weak enemy switches sides.',
+    base: { damage: 0, cooldown: 1.0, chance: 0.08, amount: 1, range: 220, duration: 16, hp: 30 },
+    levels: [
+      { chance: 0.02,    desc: 'Better odds' },
+      { duration: 4,     desc: 'Defectors stay longer' },
+      { chance: 0.02,    desc: 'Better odds' },
+      { range: 40,       desc: 'Wider reach' },
+      { amount: 1,       desc: 'Two leaflets at once' },
+      { chance: 0.03,    desc: 'Better odds' },
+      { duration: 6, chance: 0.03, desc: 'Better odds, defectors stay longer' },
+    ],
+  },
+  // --- evolved forms (never offered directly; reached through EVOLUTIONS + a chest)
+  {
+    id: 'sweep', name: 'Sweep', family: 'melee_arc', evolved: true, glyph: 'B', color: '#e8b04a',
+    desc: 'Evolved bat: a huge arc that stuns everything it touches.',
+    base: { damage: 46, cooldown: 0.9, arc: 4.4, range: 120, knockback: 380, amount: 2, duration: 0.22, stun: 1.1 },
+    levels: [],
+  },
+  {
+    id: 'firewall', name: 'Firewall', family: 'lob_zone', evolved: true, glyph: 'M', color: '#ff6a1a', projectile: 'molotov', zone: 'fire', line: true,
+    desc: 'Evolved molotov: a burning line across their path.',
+    base: { damage: 6, cooldown: 3.0, amount: 2, radius: 22, length: 210, duration: 4.0, tick: 0.2, range: 250, flight: 0.6 },
+    levels: [],
+  },
+  {
+    id: 'blocform', name: 'Bloc formation', family: 'orbit', evolved: true, glyph: 'F', color: '#ff3a44',
+    desc: 'Evolved banner: a ring of banners, always up.',
+    base: { damage: 20, cooldown: 4.0, amount: 6, range: 86, speed: 3.6, duration: 3.85, radius: 17, knockback: 300, tick: 0.4, stun: 0.35 },
+    levels: [],
+  },
+  {
+    id: 'soundcannon', name: 'Sound cannon', family: 'aura', evolved: true, glyph: 'V', color: '#fff06a',
+    desc: 'Evolved megaphone: a wall of sound. Hard stagger.',
+    base: { damage: 7, cooldown: 0.4, radius: 150, knockback: 160, stun: 0.55 },
+    levels: [],
+  },
+  {
+    id: 'massmob', name: 'Mass mobilisation', family: 'summon', evolved: true, glyph: 'A', color: '#c8202a', ally: 'comrade', permanentAllies: true,
+    desc: 'Evolved bloc: comrades never go home.',
+    base: { damage: 18, cooldown: 4.0, amount: 2, max: 8, duration: 999, hp: 140, scaling: 0.2, speed: 185 },
+    levels: [],
+  },
+];
+function weaponMax(def) { return (def.levels ? def.levels.length : 0) + 1; }
+
+// Debuffs enemy attacks can put on the player (keyed by id from ENEMY_TYPES[].shot.debuff).
+const DEBUFFS = {
+  disinfo: { name: 'Disinfo', dur: 2.0, speed: 0.8, color: '#7fb4ff', label: 'SLOWED' },
+};
+
+// Passives: each level adds `perLevel` onto the player's modifier table (see recomputeMods),
+// which every weapon stat and the player's own movement / armour read from.
+const PASSIVES = [
+  { id: 'toecaps', name: 'Steel toecaps', glyph: 'T', color: '#9aa4b8', aiWeight: 7, maxLevel: 5, desc: '+10% damage', perLevel: { damage: 0.10 } },
+  { id: 'shoes', name: 'Running shoes', glyph: 'R', color: '#e8e2d0', aiWeight: 6, defensive: true, maxLevel: 5, desc: '+8% move speed', perLevel: { speed: 0.08 } },
+  { id: 'mask', name: 'Black bloc mask', glyph: 'X', color: '#7a7a8c', aiWeight: 6, defensive: true, maxLevel: 5, desc: '+1 armour, enemies lock on slower', perLevel: { armor: 1, acquire: 0.6 } },
+  { id: 'affinity', name: 'Affinity group', glyph: 'G', color: '#ff8a8a', aiWeight: 7, maxLevel: 2, desc: '+1 projectile / swing / banner', perLevel: { amount: 1 } },
+  { id: 'adrenaline', name: 'Adrenaline', glyph: 'N', color: '#ffd23a', aiWeight: 7, maxLevel: 5, desc: '-8% cooldown', perLevel: { cooldown: -0.08 } },
+  { id: 'spray', name: 'Spray paint', glyph: 'W', color: '#4ad8a0', aiWeight: 6, maxLevel: 5, desc: '+10% area', perLevel: { area: 0.10 } },
+];
+// Evolutions: max the weapon, hold the passive, open a chest -> the weapon becomes `into`.
+const EVOLUTIONS = [
+  { weapon: 'bat', passive: 'toecaps', into: 'sweep' },
+  { weapon: 'molotov', passive: 'spray', into: 'firewall' },
+  { weapon: 'banner', passive: 'affinity', into: 'blocform' },
+  { weapon: 'megaphone', passive: 'adrenaline', into: 'soundcannon' },
+  { weapon: 'bloc', passive: 'mask', into: 'massmob' },
+];
+
+// Enemies: `behavior` selects the movement AI, `sprite` the drawer,
+// optional `pack` makes the spawner place a whole group at once.
+const ENEMY_TYPES = {
+  goon: {
+    id: 'goon', name: 'Skinhead goon', hostile: true, weak: true,
+    hp: 14, speed: 82, damage: 6, hitCooldown: 0.8, radius: 11, mass: 1, xp: 1, threat: 1,
+    behavior: 'chase', sprite: 'goon',
+  },
+  torch: {
+    id: 'torch', name: 'Torchbearer', hostile: true,
+    hp: 34, speed: 46, damage: 11, hitCooldown: 1.0, radius: 12, mass: 2.2, xp: 3, threat: 1.4, maxAlive: 45,
+    behavior: 'formation', sprite: 'torch',
+    pack: { count: 5, spacing: 30, shape: 'line' },
+  },
+  troll: {
+    id: 'troll', name: 'Troll', hostile: true, weak: true,
+    hp: 5, speed: 138, damage: 3, hitCooldown: 0.6, radius: 6, mass: 0.35, xp: 1, threat: 0.45,
+    behavior: 'swarm', sprite: 'troll',
+    pack: { count: 9, spread: 70, shape: 'cluster' },
+  },
+  suit: {
+    id: 'suit', name: 'Suit', hostile: true,
+    hp: 95, speed: 58, damage: 0, hitCooldown: 1, radius: 13, mass: 3, xp: 6, threat: 0.5, priority: 1.5, maxAlive: 3, elite: true, chest: 0.35,
+    behavior: 'support', sprite: 'suit',
+    hold: { min: 105, max: 150 },
+    aura: { radius: 120, speed: 1.15, damage: 1.25 },     // buff for every other enemy inside
+  },
+  prop: {
+    id: 'prop', name: 'Propagandist', hostile: true, ranged: true,
+    hp: 24, speed: 62, damage: 4, hitCooldown: 1, radius: 11, mass: 1.2, xp: 4, threat: 1.3, priority: 2, maxAlive: 5, elite: true, chest: 0.10,
+    behavior: 'ranged', sprite: 'prop',
+    hold: { min: 150, max: 220 },
+    shot: { kind: 'leaflet', damage: 4, speed: 195, cooldown: 3.3, radius: 6, debuff: 'disinfo', range: 300 },
+  },
+  kettle: {
+    id: 'kettle', name: 'Kettle', hostile: true, solid: true, statusImmune: true, despawnFar: true,
+    hp: 45, speed: 10, damage: 3, hitCooldown: 1.0, radius: 15, mass: 40, xp: 2, threat: 0.35, lifetime: 28,
+    behavior: 'kettle', sprite: 'barrier', minGap: 50,
+    hold: { min: 95 },                                      // stops contracting here: constrains, never crushes
+    pack: { count: 26, shape: 'ring', radius: 210, open: 0.26 },
+  },
+  // --- boss machinery. `amp` is Der Redner's loudspeaker: static, destructible, and while
+  // any stands the speech keeps drawing waves. Bosses are `podium` units: anchored to their
+  // spot, too heavy to knock about, resist stuns, and run whatever pattern data the row carries.
+  amp: {
+    id: 'amp', name: 'Loudspeaker', hostile: true, solid: true, statusImmune: true, stunMul: 0, anchored: true, thing: true,
+    hp: 170, speed: 0, damage: 0, hitCooldown: 1, radius: 12, mass: 50, xp: 6, threat: 0, priority: 3,
+    behavior: 'static', sprite: 'amp',
+  },
+  redner: {
+    id: 'redner', name: 'Der Redner', hostile: true, boss: true, solid: true, statusImmune: true, stunMul: 0.15, anchored: true,
+    hp: 1250, speed: 0, damage: 12, hitCooldown: 1.0, radius: 17, mass: 90, xp: 60, threat: 2.2, priority: 2.8,
+    behavior: 'podium', sprite: 'redner', pausesWaves: true,
+    amps: { type: 'amp', count: 3, ring: 66 },                                     // the amplification
+    spawn: { every: 1.9, count: 3, types: { goon: 1, troll: 0.5, torch: 0.12 }, max: 80, ring: 50 },   // while amplified
+    shot: { kind: 'slogan', damage: 7, speed: 200, cooldown: 2.4, radius: 9, debuff: 'disinfo', range: 460, spread: 3, fan: 0.32 },
+    hoarse: { dmgTaken: 1.6, shotCooldown: 4.5 },                                 // once the amps are down
+  },
+  funk: {
+    id: 'funk', name: 'Die Funktionärin', hostile: true, boss: true, solid: true, statusImmune: true, stunMul: 0.15, anchored: true,
+    hp: 1150, speed: 0, damage: 8, hitCooldown: 1.0, radius: 16, mass: 90, xp: 90, threat: 1.6, priority: 2.8,
+    behavior: 'podium', sprite: 'funk', pausesWaves: false,
+    aides: { type: 'suit', count: 2, every: 9, ring: 44 },                         // she keeps appointing aides
+    orders: [                                                                     // issued in turn; she never spawns
+      { kind: 'rally', dur: 7, buff: { speed: 1.3, damage: 1.35 }, after: 7 },
+      { kind: 'encircle', count: 22, radius: 165, dash: 3.2, after: 9 },
+    ],
+  },
+  // --- the crowd (faction 'neutral'): never targeted by weapons, never attacks
+  bystander: {
+    id: 'bystander', name: 'Bystander', faction: 'neutral', crowd: true,
+    hp: 20, speed: 52, damage: 0, hitCooldown: 1, radius: 10, mass: 0.9, xp: 0, threat: 0,
+    behavior: 'stroll', sprite: 'bystander',
+  },
+  // Nipster: spawns through the crowd director looking exactly like a bystander (faction
+  // 'neutral', `disguised`), and only turns hostile when it acts. `walk` is its strolling
+  // speed while hidden; `speed` is what it runs at once revealed.
+  nipster: {
+    id: 'nipster', name: 'Nipster', faction: 'neutral', disguised: true, crowd: true,
+    hp: 30, speed: 150, walk: 52, damage: 7, hitCooldown: 0.7, radius: 10, mass: 1, xp: 5, threat: 1.6, priority: 2.5,
+    maxAlive: 2, minGap: 6, after: 10, elite: true, chest: 0.45,
+    behavior: 'nipster', sprite: 'nipster',
+    act: { min: 4, max: 9, revealRange: 240, convertRange: 150, convertCd: 3.0, reach: 22 },
+  },
+  // a bystander the Nipster talked round: a plain brawler now (only ever created by conversion)
+  recruit: {
+    id: 'recruit', name: 'Recruit', faction: 'hostile', weak: true,
+    hp: 16, speed: 92, damage: 5, hitCooldown: 0.8, radius: 10, mass: 1, xp: 1, threat: 0.9,
+    behavior: 'chase', sprite: 'recruit',
+  },
+  // --- allies (faction 'ally'): fight hostiles on their own, follow the player otherwise
+  comrade: {
+    id: 'comrade', name: 'Comrade', faction: 'ally',
+    hp: 45, speed: 175, damage: 9, hitCooldown: 0.7, radius: 10, mass: 1.1, xp: 0, threat: 0, knockback: 130,
+    behavior: 'ally', sprite: 'comrade',
+  },
+  // an enemy turned by a flyer: keeps its old look (sprite 'keep') plus the ally mark
+  defector: {
+    id: 'defector', name: 'Defector', faction: 'ally',
+    hp: 30, speed: 120, damage: 6, hitCooldown: 0.8, radius: 10, mass: 1, xp: 0, threat: 0, knockback: 90,
+    behavior: 'ally', sprite: 'keep',
+  },
+};
+
+// Crowd director: keeps a neutral crowd loitering around the player. Refills pick from
+// `types` (so a Nipster can slip in with any refill) and a Nipster is also guaranteed
+// every `nipsterEvery` seconds, subject to its own after / maxAlive / minGap rules.
+const CROWD = { target: 14, interval: 0.7, initial: 9, ring: { min: 90, max: 320 }, types: { bystander: 1, nipster: 0.22 }, nipsterEvery: 16 };
+
+// Spawn director: the latest row with t <= elapsed is active.
+// `types` are pick weights per spawn tick (a pack counts as one pick).
+const WAVES = [
+  { t: 0,   interval: 1.10, max: 40,  types: { goon: 1 } },
+  { t: 20,  interval: 0.90, max: 60,  types: { goon: 1, troll: 0.10 }, burst: { every: 12, count: 6, types: { goon: 1 } } },
+  { t: 40,  interval: 0.70, max: 90,  types: { goon: 1, troll: 0.12, torch: 0.06, prop: 0.08 }, burst: { every: 12, count: 10, types: { goon: 1, troll: 0.3 } } },
+  { t: 70,  interval: 0.50, max: 125, types: { goon: 1, troll: 0.14, torch: 0.07, prop: 0.10, suit: 0.05 }, burst: { every: 10, count: 14, types: { goon: 1, torch: 0.2 } } },
+  { t: 110, interval: 0.42, max: 155, types: { goon: 1, troll: 0.16, torch: 0.08, prop: 0.12, suit: 0.06, kettle: 0.05 }, burst: { every: 10, count: 18, types: { goon: 1, troll: 0.3, torch: 0.2, prop: 0.15 } } },
+  { t: 160, interval: 0.36, max: 180, types: { goon: 1, troll: 0.18, torch: 0.09, prop: 0.14, suit: 0.07, kettle: 0.05 }, burst: { every: 9,  count: 22, types: { goon: 1, troll: 0.3, torch: 0.25, prop: 0.15 } } },
+  { t: 210, interval: 0.30, max: 210, types: { goon: 1, troll: 0.20, torch: 0.10, prop: 0.16, suit: 0.08, kettle: 0.06 }, burst: { every: 8,  count: 26, types: { goon: 1, troll: 0.3, torch: 0.3, prop: 0.2 } } },
+  { t: 270, interval: 0.24, max: 240, types: { goon: 1, troll: 0.22, torch: 0.11, prop: 0.18, suit: 0.09, kettle: 0.06 }, burst: { every: 8,  count: 30, types: { goon: 1, troll: 0.3, torch: 0.3, prop: 0.2 } } },
+];
+const ENEMY_SCALING = { hpPerMinute: 0.25, speedPerMinute: 0.04, speedCap: 1.3 };
+
+// Districts: each stage multiplies the wave table (interval / max / hp / speed) and its boss
+// takes the podium once the stage clock passes `bossAt`. Killing the boss opens the next
+// district; killing the last one ends the run in victory.
+const STAGES = [
+  { name: 'Hafenviertel', bossAt: 80, boss: 'redner', interval: 1, max: 1, hp: 1, speed: 1,
+    palette: { ground: '#26262c', block: '#2c2c33', block2: '#22222a', tag: '#8b1e2a', tag2: '#3d3d6a', grid: 'rgba(255,255,255,0.045)' } },
+  { name: 'Regierungsviertel', bossAt: 66, boss: 'funk', interval: 0.7, max: 1.4, hp: 1.5, speed: 1.1,
+    palette: { ground: '#2b2926', block: '#38352d', block2: '#232120', tag: '#8b1e2a', tag2: '#2f5a8a', grid: 'rgba(255,240,200,0.05)' } },
+];
+function stageDef() { return STAGES[clamp(game.stage, 1, STAGES.length) - 1]; }
+
+// Offered when nothing else can be levelled.
+const FILLER_UPGRADES = [
+  { id: 'bandage', name: 'Bandage', desc: 'Heal 30% HP', weight: 2,
+    apply() { player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.3); } },
+];
+
+function xpToNext(level) { return 4 + 2.5 * level; }
+
+// Procedural sound. Every effect is a list of voices rendered by playSound() through the
+// WebAudio API: oscillators and a filtered noise buffer, no asset files. f0 -> f1 is a
+// frequency sweep over the voice, `delay` offsets a voice inside the effect and `throttle`
+// is the minimum gap (ms) between two plays of the same effect.
+const SOUNDS = {
+  hit:       { throttle: 45, gain: 0.45, voices: [
+    { type: 'noise', filter: 'bandpass', f0: 1800, f1: 600, q: 0.8, dur: 0.07, gain: 0.5 },
+    { type: 'osc', wave: 'triangle', f0: 220, f1: 90, dur: 0.08, gain: 0.35 } ] },
+  kill:      { throttle: 60, gain: 0.55, voices: [
+    { type: 'osc', wave: 'square', f0: 520, f1: 140, dur: 0.14, gain: 0.25 },
+    { type: 'noise', filter: 'lowpass', f0: 2500, f1: 300, dur: 0.16, gain: 0.5 } ] },
+  killBig:   { throttle: 80, gain: 0.7, voices: [
+    { type: 'osc', wave: 'sawtooth', f0: 300, f1: 60, dur: 0.3, gain: 0.35 },
+    { type: 'noise', filter: 'lowpass', f0: 3000, f1: 200, dur: 0.32, gain: 0.7 } ] },
+  swing:     { throttle: 90, gain: 0.35, voices: [ { type: 'noise', filter: 'bandpass', f0: 500, f1: 2400, q: 1.5, dur: 0.12, attack: 0.03, gain: 0.5 } ] },
+  boom:      { throttle: 70, gain: 0.7, voices: [
+    { type: 'noise', filter: 'lowpass', f0: 1800, f1: 150, dur: 0.35, gain: 0.8 },
+    { type: 'osc', wave: 'sine', f0: 150, f1: 40, dur: 0.35, gain: 0.6 } ] },
+  shatter:   { throttle: 70, gain: 0.5, voices: [
+    { type: 'noise', filter: 'highpass', f0: 2500, dur: 0.18, gain: 0.5 },
+    { type: 'osc', wave: 'sine', f0: 900, f1: 1400, dur: 0.05, gain: 0.15 } ] },
+  pickup:    { throttle: 40, gain: 0.3, voices: [ { type: 'osc', wave: 'sine', f0: 880, f1: 1320, dur: 0.09, gain: 0.35 } ] },
+  chest:     { throttle: 100, gain: 0.6, voices: [
+    { type: 'osc', wave: 'triangle', f0: 660, dur: 0.15, gain: 0.3 },
+    { type: 'osc', wave: 'triangle', f0: 880, dur: 0.15, delay: 0.1, gain: 0.3 },
+    { type: 'osc', wave: 'triangle', f0: 1320, dur: 0.35, delay: 0.2, gain: 0.3 } ] },
+  levelup:   { throttle: 200, gain: 0.6, voices: [
+    { type: 'osc', wave: 'square', f0: 523, dur: 0.12, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 659, dur: 0.12, delay: 0.1, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 784, dur: 0.12, delay: 0.2, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 1047, dur: 0.4, delay: 0.3, gain: 0.2 } ] },
+  select:    { throttle: 50, gain: 0.4, voices: [ { type: 'osc', wave: 'square', f0: 660, f1: 990, dur: 0.08, gain: 0.2 } ] },
+  evolve:    { throttle: 200, gain: 0.8, voices: [
+    { type: 'osc', wave: 'sawtooth', f0: 200, f1: 1600, dur: 0.6, gain: 0.2 },
+    { type: 'osc', wave: 'square', f0: 784, dur: 0.15, delay: 0.35, gain: 0.2 },
+    { type: 'osc', wave: 'square', f0: 1047, dur: 0.15, delay: 0.5, gain: 0.2 },
+    { type: 'osc', wave: 'square', f0: 1568, dur: 0.6, delay: 0.65, gain: 0.22 },
+    { type: 'noise', filter: 'highpass', f0: 3000, dur: 0.5, delay: 0.6, gain: 0.3 } ] },
+  hurt:      { throttle: 80, gain: 0.7, voices: [
+    { type: 'noise', filter: 'lowpass', f0: 900, f1: 150, dur: 0.18, gain: 0.7 },
+    { type: 'osc', wave: 'sawtooth', f0: 180, f1: 70, dur: 0.16, gain: 0.3 } ] },
+  heartbeat: { throttle: 300, gain: 0.5, voices: [
+    { type: 'osc', wave: 'sine', f0: 70, f1: 40, dur: 0.12, gain: 0.7 },
+    { type: 'osc', wave: 'sine', f0: 65, f1: 38, dur: 0.14, delay: 0.18, gain: 0.55 } ] },
+  reveal:    { throttle: 100, gain: 0.6, voices: [
+    { type: 'osc', wave: 'sawtooth', f0: 440, f1: 220, dur: 0.18, gain: 0.25 },
+    { type: 'osc', wave: 'sawtooth', f0: 466, f1: 233, dur: 0.18, gain: 0.25 } ] },
+  boss:      { throttle: 500, gain: 0.9, voices: [
+    { type: 'osc', wave: 'sawtooth', f0: 55, dur: 1.2, attack: 0.3, gain: 0.35 },
+    { type: 'osc', wave: 'sawtooth', f0: 82.4, dur: 1.2, attack: 0.3, gain: 0.25 },
+    { type: 'noise', filter: 'lowpass', f0: 400, f1: 60, dur: 0.5, gain: 0.8 },
+    { type: 'noise', filter: 'lowpass', f0: 400, f1: 60, dur: 0.5, delay: 0.45, gain: 0.8 },
+    { type: 'osc', wave: 'square', f0: 110, f1: 104, dur: 0.6, delay: 0.9, gain: 0.25 } ] },
+  bossDown:  { throttle: 500, gain: 0.9, voices: [
+    { type: 'noise', filter: 'lowpass', f0: 2500, f1: 80, dur: 0.9, gain: 0.9 },
+    { type: 'osc', wave: 'sawtooth', f0: 220, f1: 30, dur: 0.9, gain: 0.35 },
+    { type: 'osc', wave: 'square', f0: 523, dur: 0.15, delay: 0.7, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 784, dur: 0.15, delay: 0.85, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 1047, dur: 0.5, delay: 1.0, gain: 0.2 } ] },
+  victory:   { throttle: 1000, gain: 0.9, voices: [
+    { type: 'osc', wave: 'square', f0: 523, dur: 0.18, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 659, dur: 0.18, delay: 0.18, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 784, dur: 0.18, delay: 0.36, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 1047, dur: 0.7, delay: 0.54, gain: 0.22 },
+    { type: 'osc', wave: 'triangle', f0: 262, dur: 1.2, delay: 0.54, gain: 0.25 },
+    { type: 'osc', wave: 'triangle', f0: 392, dur: 1.2, delay: 0.54, gain: 0.2 } ] },
+  death:     { throttle: 1000, gain: 0.8, voices: [
+    { type: 'osc', wave: 'sawtooth', f0: 330, f1: 55, dur: 1.4, gain: 0.3 },
+    { type: 'osc', wave: 'square', f0: 165, f1: 40, dur: 1.4, gain: 0.15 },
+    { type: 'noise', filter: 'lowpass', f0: 1200, f1: 100, dur: 0.6, gain: 0.6 } ] },
+  start:     { throttle: 300, gain: 0.6, voices: [
+    { type: 'osc', wave: 'square', f0: 392, dur: 0.1, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 523, dur: 0.1, delay: 0.1, gain: 0.18 },
+    { type: 'osc', wave: 'square', f0: 784, dur: 0.3, delay: 0.2, gain: 0.2 } ] },
+};
+
+// ---------------------------------------------------------------------
+//  UTIL
+// ---------------------------------------------------------------------
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const rand = (a, b) => a + Math.random() * (b - a);
+function angDiff(a, b) { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
+function hash2(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >> 13)) * 1274126177; return ((h ^ (h >> 16)) >>> 0) / 4294967296; }
+function weightedPick(items, weightOf) {
+  let total = 0; for (const it of items) total += weightOf(it);
+  let r = Math.random() * total;
+  for (const it of items) { r -= weightOf(it); if (r <= 0) return it; }
+  return items[items.length - 1];
+}
+
+// ---------------------------------------------------------------------
+//  AUDIO  (WebAudio, all procedural. Browsers keep a context silent until a user gesture,
+//  so it is created from the input handlers; playSound() is a no-op until it is running,
+//  and everything is wrapped so audio can never throw into the game loop.)
+// ---------------------------------------------------------------------
+const SFX = { ctx: null, master: null, noise: null, enabled: true, muted: false, failed: false, last: {}, budget: 0, played: 0 };
+function audioInit() {
+  if (SFX.ctx || SFX.failed || !SFX.enabled) { audioResume(); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { SFX.failed = true; return; }
+    const ac = new AC();
+    const master = ac.createGain(); master.gain.value = SFX.muted ? 0 : 0.6; master.connect(ac.destination);
+    const len = Math.max(1, Math.floor(ac.sampleRate * 0.5));
+    const buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    SFX.ctx = ac; SFX.master = master; SFX.noise = buf;
+  } catch (e) { SFX.failed = true; }
+  audioResume();
+}
+function audioResume() {
+  const ac = SFX.ctx;
+  if (!ac || ac.state === 'running') return;
+  try { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+function setMuted(m) {
+  SFX.muted = !!m;
+  if (SFX.master) { try { SFX.master.gain.value = SFX.muted ? 0 : 0.6; } catch (e) {} }
+}
+// vol / pitch are multipliers on the effect's declared gain and frequencies
+function playSound(id, vol, pitch) {
+  const S = SOUNDS[id], ac = SFX.ctx;
+  if (!S || !ac || SFX.muted || game.attract || ac.state !== 'running' || SFX.budget <= 0) return;
+  const now = performance.now();
+  if (S.throttle && now - (SFX.last[id] || -1e9) < S.throttle) return;
+  SFX.last[id] = now; SFX.budget--; SFX.played++;
+  try {
+    const t0 = ac.currentTime + 0.01, vm = (vol == null ? 1 : vol) * (S.gain || 1), pm = pitch == null ? 1 : pitch;
+    for (let i = 0; i < S.voices.length; i++) {
+      const v = S.voices[i];
+      const t = t0 + (v.delay || 0), a = v.attack || 0.004, dur = v.dur;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(Math.max(0.0002, (v.gain || 0.3) * vm), t + a);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      g.connect(SFX.master);
+      let src;
+      if (v.type === 'noise') {
+        src = ac.createBufferSource(); src.buffer = SFX.noise; src.loop = true;
+        if (v.filter) {
+          const f = ac.createBiquadFilter(); f.type = v.filter; f.Q.value = v.q || 1;
+          f.frequency.setValueAtTime(v.f0 * pm, t);
+          if (v.f1) f.frequency.exponentialRampToValueAtTime(v.f1 * pm, t + dur);
+          src.connect(f); f.connect(g);
+        } else src.connect(g);
+      } else {
+        src = ac.createOscillator(); src.type = v.wave || 'square';
+        src.frequency.setValueAtTime(v.f0 * pm, t);
+        if (v.f1) src.frequency.exponentialRampToValueAtTime(v.f1 * pm, t + (v.slide || dur));
+        src.connect(g);
+      }
+      src.start(t); src.stop(t + dur + 0.03);
+    }
+  } catch (e) { /* decoration only */ }
+}
+
+// ---------------------------------------------------------------------
+//  CANVAS
+// ---------------------------------------------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W = 1, H = 1, DPR = 1, SAFE_TOP = 0, SAFE_BOTTOM = 0;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(1, window.innerWidth); H = Math.max(1, window.innerHeight);
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  try {
+    const cs = getComputedStyle(document.body);
+    SAFE_TOP = parseFloat(cs.getPropertyValue('--sat')) || 0;
+    SAFE_BOTTOM = parseFloat(cs.getPropertyValue('--sab')) || 0;
+  } catch (e) { SAFE_TOP = 0; SAFE_BOTTOM = 0; }
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+resize();
+
+// ---------------------------------------------------------------------
+//  INPUT  (keyboard + drag-anywhere virtual joystick + taps)
+// ---------------------------------------------------------------------
+const keys = new Set();
+const KEYMAP = {
+  KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
+  KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
+};
+const KEYMAP_BY_KEY = { w: 'up', a: 'left', s: 'down', d: 'right', arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right' };
+function keyName(e) { return KEYMAP[e.code] || KEYMAP_BY_KEY[(e.key || '').toLowerCase()]; }
+window.addEventListener('keydown', (e) => {
+  audioInit();
+  const k = keyName(e);
+  if (k) { keys.add(k); if (e.preventDefault) e.preventDefault(); }
+  if (e.code === 'KeyM' || (e.key || '').toLowerCase() === 'm') { setMuted(!SFX.muted); showBanner(SFX.muted ? 'SOUND OFF' : 'SOUND ON', '#9aa'); return; }
+  if (e.repeat) return;
+  if (game.menu && !game.autoplay) {
+    const m = game.menu;
+    if (e.code === 'Enter' || e.code === 'Space' || e.key === 'Enter' || e.key === ' ') { if (m.t > 0.2) chooseMenu(m.cursor); }
+    else if (/^Digit[1-9]$/.test(e.code || '')) { const i = +e.code[5] - 1; if (i < m.options.length) chooseMenu(i); }
+  }
+  anyInput();
+});
+window.addEventListener('keyup', (e) => { const k = keyName(e); if (k) keys.delete(k); });
+window.addEventListener('blur', () => { keys.clear(); drag.active = false; });
+
+const JOY_R = 48;
+const drag = { active: false, sx: 0, sy: 0, x: 0, y: 0, ox: 0, oy: 0, t0: 0 };
+function dragStart(x, y) { drag.active = true; drag.sx = x; drag.sy = y; drag.x = x; drag.y = y; drag.ox = x; drag.oy = y; drag.t0 = game.time; audioInit(); anyInput(); }
+function dragMove(x, y) {
+  if (!drag.active) return;
+  drag.x = x; drag.y = y;
+  // floating joystick: the origin follows the finger once it goes past the ring
+  const dx = drag.x - drag.sx, dy = drag.y - drag.sy, l = Math.hypot(dx, dy);
+  if (l > JOY_R) { drag.sx += dx / l * (l - JOY_R); drag.sy += dy / l * (l - JOY_R); }
+}
+function dragEnd() {
+  if (!drag.active) return;
+  drag.active = false;
+  // short, still press = tap (used to pick a level-up card)
+  if (Math.hypot(drag.x - drag.ox, drag.y - drag.oy) < 12 && game.time - drag.t0 < 0.5) onTap(drag.ox, drag.oy);
+}
+function onTap(x, y) {
+  const m = game.menu;
+  if (!m || game.autoplay || !m.rects || m.t < 0.2) return;
+  for (let i = 0; i < m.rects.length; i++) {
+    const r = m.rects[i];
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) { chooseMenu(i); return; }
+  }
+}
+function touchPoint(e) {
+  const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
+  if (!t) return null;
+  const x = t.clientX != null ? t.clientX : t.pageX, y = t.clientY != null ? t.clientY : t.pageY;
+  return [x, y];
+}
+const TOUCH_OPTS = { passive: false };
+window.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); const p = touchPoint(e); if (p) dragStart(p[0], p[1]); }, TOUCH_OPTS);
+window.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); const p = touchPoint(e); if (p) dragMove(p[0], p[1]); }, TOUCH_OPTS);
+window.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); audioInit(); if (!e.touches || e.touches.length === 0) dragEnd(); }, TOUCH_OPTS);
+window.addEventListener('touchcancel', () => { drag.active = false; }, TOUCH_OPTS);
+window.addEventListener('mousedown', (e) => { if (e.button === 0 || e.button == null) dragStart(e.clientX, e.clientY); });
+window.addEventListener('mousemove', (e) => { if (drag.active) dragMove(e.clientX, e.clientY); });
+window.addEventListener('mouseup', () => dragEnd());
+if (window.PointerEvent) {
+  window.addEventListener('pointerdown', (e) => { if (e.isPrimary !== false) dragStart(e.clientX, e.clientY); });
+  window.addEventListener('pointermove', (e) => { if (drag.active && e.isPrimary !== false) dragMove(e.clientX, e.clientY); });
+  window.addEventListener('pointerup', (e) => { if (e.isPrimary !== false) dragEnd(); });
+  window.addEventListener('pointercancel', () => { drag.active = false; });
+}
+
+function manualInput() {
+  let x = 0, y = 0;
+  if (keys.has('left')) x -= 1; if (keys.has('right')) x += 1;
+  if (keys.has('up')) y -= 1; if (keys.has('down')) y += 1;
+  if (x || y) { const l = Math.hypot(x, y); return { x: x / l, y: y / l }; }
+  if (drag.active) {
+    const dx = drag.x - drag.sx, dy = drag.y - drag.sy, l = Math.hypot(dx, dy);
+    if (l > 5) { const m = Math.min(1, l / JOY_R); return { x: dx / l * m, y: dy / l * m }; }
+  }
+  return { x: 0, y: 0 };
+}
+
+// ---------------------------------------------------------------------
+//  GAME STATE
+// ---------------------------------------------------------------------
+const game = {
+  mode: 'title', autoplay: false, elapsed: 0, kills: 0, ended: false, endedAt: 0,
+  spawnTimer: 0, burstTimer: 0, menu: null, shake: 0, time: 0, stage: 1, tick: 0,
+  lastSpawn: {}, hiddenTick: -9, dmgLog: {},
+  nipsterHidden: 0, nipsterRevealed: 0, nHostile: 0, nAlly: 0, nNeutral: 0, crowdTimer: 0, nipsterTimer: 0,
+  lastChest: 0, chestsOpened: 0, banner: null, bannerQ: [],
+  stageT: 0, boss: null, bossesSpawned: 0, bossesDefeated: 0, rout: false, victoryAt: 0, stageFx: 0, dmgDealt: 0,
+  // round 7: attract-mode demo under the title, death timing, per-step fx budgets, best run
+  hpMin: 100, attract: false, deathT: 0, hitFx: 0, pickFx: 0, lowHpT: 0, hurtAcc: 0, hurtT: 0, lastHit: null, best: null, newBest: false, pickChain: 0, pickChainT: 0,
+};
+const cam = { x: 0, y: 0 };
+let player = null;
+let enemies = [];
+let gems = [];
+let chests = [];
+let effects = [];
+let projectiles = [];
+let enemyShots = [];
+let particles = [];
+let texts = [];
+
+function defaultMods() { return { damage: 1, speed: 1, armor: 0, amount: 0, cooldown: 1, area: 1, pickup: 1, regen: 0, acquire: 0 }; }
+// the modifier table is rebuilt from the owned passives (PASSIVES[].perLevel x level)
+function recomputeMods() {
+  const m = defaultMods();
+  for (const p of player.passives) { const PL = p.def.perLevel || {}; for (const k in PL) m[k] = (m[k] || 0) + PL[k] * p.level; }
+  m.cooldown = Math.max(0.35, m.cooldown);
+  player.mods = m;
+}
+function hasPassive(id) { return player.passives.some((p) => p.def.id === id); }
+function ownedWeapon(id) { for (const w of player.weapons) if (w.def.id === id) return w; return null; }
+
+function makePlayer() {
+  return {
+    x: 0, y: 0, r: PLAYER_DEF.radius, hp: PLAYER_DEF.hp, maxHp: PLAYER_DEF.hp, speed: PLAYER_DEF.speed,
+    facing: 0, level: 1, xp: 0, xpNext: xpToNext(1), alive: true, weapons: [], passives: [], evolutions: [],
+    mods: defaultMods(), hurt: 0, anim: 0, moving: false, pendingLevels: 0, regen: PLAYER_DEF.regen, debuffs: {},
+    allyPermanent: false,
+  };
+}
+
+function computeStats(w) {
+  const s = Object.assign({}, w.def.base);
+  for (let i = 0; i < w.level - 1 && i < w.def.levels.length; i++) {
+    const L = w.def.levels[i];
+    for (const k in L) { if (k === 'desc') continue; s[k] = (s[k] || 0) + L[k]; }
+  }
+  const m = player.mods;
+  if (s.damage != null) s.damage *= m.damage;
+  if (s.cooldown != null) s.cooldown = Math.max(0.05, s.cooldown * m.cooldown);
+  if (s.amount != null) s.amount += m.amount;
+  if (s.range != null) s.range *= m.area;
+  if (s.radius != null) s.radius *= m.area;
+  if (s.length != null) s.length *= m.area;
+  return s;
+}
+function refreshStats() { for (const w of player.weapons) w.stats = computeStats(w); }
+function addWeapon(def) {
+  const w = { def, level: 1, cd: 0, stats: null };
+  w.stats = computeStats(w);
+  player.weapons.push(w);
+  return w;
+}
+
+function startRun(autoplay) {
+  game.mode = 'run'; game.autoplay = !!autoplay; game.elapsed = 0; game.kills = 0; game.ended = false;
+  game.spawnTimer = 0.5; game.burstTimer = 6; game.menu = null; game.shake = 0; game.stage = 1;
+  game.lastSpawn = {}; game.hiddenTick = -9; game.dmgLog = {};
+  game.nipsterHidden = 0; game.nipsterRevealed = 0; game.nHostile = 0; game.nAlly = 0; game.nNeutral = 0;
+  game.crowdTimer = 1.0; game.nipsterTimer = ENEMY_TYPES.nipster.after || 10;
+  game.lastChest = 0; game.chestsOpened = 0; game.banner = null; game.bannerQ = [];
+  game.stageT = 0; game.boss = null; game.bossesSpawned = 0; game.bossesDefeated = 0; game.rout = false; game.victoryAt = 0; game.stageFx = 0; game.dmgDealt = 0;
+  game.hpMin = PLAYER_DEF.hp; game.attract = false; game.deathT = 0; game.hitFx = 0; game.pickFx = 0; game.lowHpT = 0; game.hurtAcc = 0; game.hurtT = 0; game.lastHit = null; game.newBest = false; game.pickChain = 0; game.pickChainT = 0;
+  AI.lunge = 0; AI.escapeT = 0; AI.sampleT = 1; AI.lastX = 0; AI.lastY = 0;
+  player = makePlayer();
+  enemies = []; gems = []; chests = []; effects = []; projectiles = []; enemyShots = []; particles = []; texts = [];
+  for (const def of WEAPONS) if (def.starting) addWeapon(def);
+  spawnCrowd(CROWD.initial, true);
+  startStage(0);
+  if (!autoplay) playSound('start');
+}
+// the best run a person played, kept in localStorage (autoplay runs do not count)
+function loadBest() { try { const s = localStorage.getItem('af_best'); game.best = s ? JSON.parse(s) : null; } catch (e) { game.best = null; } }
+function recordBest() {
+  if (game.autoplay) return;
+  const b = game.best;
+  const mine = { kills: game.kills, level: player.level, time: Math.round(game.ended === 'victory' ? game.victoryAt : game.elapsed), victory: game.ended === 'victory', bosses: game.bossesDefeated };
+  const better = !b || (mine.victory && !b.victory) || (mine.victory === !!b.victory && (mine.bosses > (b.bosses || 0) || (mine.bosses === (b.bosses || 0) && mine.kills > (b.kills || 0))));
+  if (!better) return;
+  game.best = mine; game.newBest = true;
+  try { localStorage.setItem('af_best', JSON.stringify(mine)); } catch (e) {}
+}
+// event banners queue up instead of overwriting each other
+function showBanner(text, color) {
+  const b = { text, t: 0, color };
+  if (!game.banner || game.banner.t > 1.6) game.banner = b;
+  else if (game.bannerQ.length < 3) game.bannerQ.push(b);
+}
+
+function anyInput() {
+  if (game.attract) { startRun(false); return; }
+  if (game.ended && !game.autoplay && game.time - game.endedAt > 1.5) startRun(false);
+}
+
+// ---------------------------------------------------------------------
+//  TARGETING HELPERS
+// ---------------------------------------------------------------------
+const _near = [], _pool = [];
+// up to n nearest hostile enemies within maxD, nearest first
+function nearestEnemies(x, y, n, maxD) {
+  _near.length = 0;
+  const m2 = maxD * maxD;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead || !e.hostile) continue;
+    const dx = e.x - x, dy = e.y - y, d2 = dx * dx + dy * dy;
+    if (d2 > m2) continue;
+    // insertion into a short sorted list
+    let j = _near.length;
+    if (j < n) _near.push(null); else if (d2 >= _near[j - 1]._d2) continue; else j--;
+    while (j > 0 && _near[j - 1]._d2 > d2) { _near[j] = _near[j - 1]; j--; }
+    e._d2 = d2; _near[j] = e;
+  }
+  return _near;
+}
+// nearest real bystander (never a disguised Nipster) within maxD; `calm` = not currently fleeing
+function nearestNeutral(x, y, maxD, calm) {
+  let best = null, bd = maxD * maxD;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead || e.faction !== 'neutral' || e.disguised) continue;
+    if (calm && e.fleeT > 0) continue;
+    const dx = e.x - x, dy = e.y - y, d2 = dx * dx + dy * dy;
+    if (d2 < bd) { bd = d2; best = e; }
+  }
+  return best;
+}
+// summed cooldown haste from every buff aura (Sound system) covering the point
+function auraHaste(x, y) {
+  let h = 0;
+  for (let i = 0; i < player.weapons.length; i++) {
+    const w = player.weapons[i];
+    if (w.def.family !== 'buff_aura') continue;
+    const dx = x - player.x, dy = y - player.y, r = w.stats.radius;
+    if (dx * dx + dy * dy <= r * r) h += w.stats.haste;
+  }
+  return h;
+}
+// ally damage grows with how many allies are standing (Solidarity bloc's scaling stat)
+function allyPower(e) { return 1 + (e.scaling || 0) * Math.max(0, game.nAlly - 1); }
+
+// ---------------------------------------------------------------------
+//  WEAPON FAMILIES  (generic systems keyed by WEAPONS[].family)
+// ---------------------------------------------------------------------
+const SWING_SIDES = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4];
+const FAMILIES = {
+  // Whip: melee arc in the facing direction, extra swings cover other sides
+  melee_arc: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      playSound('swing', 0.7, rand(0.9, 1.1));
+      for (let i = 0; i < n; i++) {
+        effects.push({
+          type: 'swing', t: 0, delay: i * 0.12, dur: s.duration, applied: false,
+          side: SWING_SIDES[i % SWING_SIDES.length], range: s.range, arc: s.arc,
+          damage: s.damage, kb: s.knockback, stun: s.stun, x: 0, y: 0, ang: 0, src: w, color: w.def.color,
+        });
+      }
+    },
+  },
+  // Magic Wand: auto-targets the nearest enemies, straight thrown projectile
+  projectile: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const tg = nearestEnemies(player.x, player.y, n, s.range);
+      if (!tg.length) return false;        // nothing in range: hold the throw
+      const targets = tg.slice();
+      for (let i = 0; i < n; i++) {
+        const t = targets[i % targets.length];
+        let ang = Math.atan2(t.y - player.y, t.x - player.x);
+        if (i >= targets.length) ang += ((i - targets.length) % 2 ? -1 : 1) * 0.14 * (1 + ((i - targets.length) >> 1));
+        projectiles.push({
+          kind: w.def.projectile || 'brick', x: player.x, y: player.y, vx: Math.cos(ang) * s.speed, vy: Math.sin(ang) * s.speed,
+          r: s.radius, damage: s.damage, pierce: s.pierce, kb: s.knockback, t: 0, delay: i * 0.09, life: s.range / s.speed + 0.2,
+          rot: Math.random() * TAU, spin: rand(8, 14), hit: new Set(), src: w,
+        });
+      }
+      return true;
+    },
+  },
+  // Santa Water / Fire Wand: lobbed in an arc at the nearest enemies, spawns a damaging zone where it lands
+  lob_zone: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const tg = nearestEnemies(player.x, player.y, n, s.range);
+      for (let i = 0; i < n; i++) {
+        let tx, ty;
+        if (tg.length) {
+          const t = tg[i % tg.length];
+          const jitter = i >= tg.length ? s.radius * 0.9 : 8;
+          const a = Math.random() * TAU, d = rand(0, jitter);
+          tx = t.x + Math.cos(a) * d; ty = t.y + Math.sin(a) * d;
+        } else {
+          const a = player.facing + rand(-0.6, 0.6), d = rand(60, s.range * 0.6);
+          tx = player.x + Math.cos(a) * d; ty = player.y + Math.sin(a) * d;
+        }
+        lobZone(w, s, tx, ty, i);
+      }
+      return true;
+    },
+  },
+  // Santa Water proper: zones dropped at random positions around the player
+  // (every second bomb is nudged onto a nearby enemy so the splatter is not all wasted)
+  random_zone: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const tg = nearestEnemies(player.x, player.y, 4, s.range).slice();
+      for (let i = 0; i < n; i++) {
+        let tx, ty;
+        if (i % 2 === 1 && tg.length) {
+          const t = tg[(Math.random() * tg.length) | 0];
+          tx = t.x + rand(-18, 18); ty = t.y + rand(-18, 18);
+        } else {
+          const a = Math.random() * TAU, d = 30 + Math.sqrt(Math.random()) * (s.range - 30);
+          tx = player.x + Math.cos(a) * d; ty = player.y + Math.sin(a) * d;
+        }
+        lobZone(w, s, tx, ty, i);
+      }
+      return true;
+    },
+  },
+  // defensive zone: dropped on / just ahead of the player, between them and the nearest pursuers
+  self_zone: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const tg = nearestEnemies(player.x, player.y, 4, 260);
+      let cx = 0, cy = 0;
+      for (let i = 0; i < tg.length; i++) { cx += tg[i].x - player.x; cy += tg[i].y - player.y; }
+      const cd = Math.hypot(cx, cy);
+      for (let i = 0; i < n; i++) {
+        let tx = player.x, ty = player.y;
+        if (tg.length && cd > 1) { const m = Math.min(s.range, cd / tg.length * 0.5); tx += cx / cd * m; ty += cy / cd * m; }
+        if (i > 0) { const a = Math.random() * TAU; tx += Math.cos(a) * s.radius * 0.9; ty += Math.sin(a) * s.radius * 0.9; }
+        lobZone(w, s, tx, ty, i);
+      }
+      return true;
+    },
+  },
+  // King Bible: banners orbit the player for a while, sweeping enemies away
+  orbit: {
+    fire(w, s) {
+      effects.push({
+        type: 'orbit', t: 0, dur: s.duration, n: Math.max(1, Math.round(s.amount)), rad: s.range, spd: s.speed, r: s.radius,
+        damage: s.damage, kb: s.knockback, tick: s.tick, stun: s.stun || 0, ang0: player.facing, last: new Map(), src: w,
+      });
+      return true;
+    },
+  },
+  // Garlic: a constant aura around the player; each "fire" is one damage tick (cooldown = tick rate)
+  aura: {
+    fire(w, s) {
+      w.pulse = game.time;
+      forEachEnemyNear(player.x, player.y, s.radius, (e) => {
+        damageEnemy(e, s.damage, Math.random() > 0.3);
+        const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy) || 1;
+        const k = s.knockback / (e.mass || 1);
+        e.kbx += dx / d * k; e.kby += dy / d * k;
+        if (s.stun) stunEnemy(e, s.stun);
+      });
+      return true;
+    },
+    draw(w, s) {
+      const x = player.x - cam.x, y = player.y - cam.y;
+      const p = clamp((game.time - (w.pulse == null ? -9 : w.pulse)) / s.cooldown, 0, 1);
+      ctx.fillStyle = w.def.color; ctx.strokeStyle = w.def.color;
+      ctx.globalAlpha = 0.09;
+      ctx.beginPath(); ctx.arc(x, y, s.radius, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 0.22; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, y, s.radius, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 0.45 * (1 - p); ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(x, y, s.radius * (0.35 + 0.65 * p), 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 1;
+    },
+  },
+  // Cross: thrown out, returns to the player, pierces everything on both legs
+  boomerang: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const tg = nearestEnemies(player.x, player.y, 1, s.range + 120);
+      const baseAng = tg.length ? Math.atan2(tg[0].y - player.y, tg[0].x - player.x) : player.facing;
+      for (let i = 0; i < n; i++) {
+        const ang = baseAng + (n > 1 ? (i - (n - 1) / 2) * (0.5 / Math.max(1, n - 1) * 2) : 0);
+        projectiles.push({
+          kind: w.def.projectile || 'chain', boomerang: true, x: player.x, y: player.y, ang, speed: s.speed, range: s.range, dist: 0, phase: 0,
+          r: s.radius, damage: s.damage, kb: s.knockback, t: 0, delay: i * 0.15, rot: 0, spin: 10, hit: new Set(), life: 6, src: w,
+        });
+      }
+      return true;
+    },
+  },
+  // Lightning Ring: flares called down onto random enemies anywhere on screen
+  strike_random: {
+    fire(w, s) {
+      const n = Math.max(1, Math.round(s.amount));
+      const mx = W / 2 + 30, my = H / 2 + 30;
+      _pool.length = 0;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (e.dead || !e.hostile) continue;
+        if (Math.abs(e.x - player.x) <= mx && Math.abs(e.y - player.y) <= my) _pool.push(e);
+      }
+      if (!_pool.length) return false;
+      for (let i = 0; i < n; i++) {
+        const k = (Math.random() * _pool.length) | 0;
+        const t = _pool[k];
+        if (_pool.length > 1) _pool.splice(k, 1);
+        effects.push({ type: 'strike', x: t.x, y: t.y, t: 0, delay: i * 0.18, fall: s.fall, r: s.radius, damage: s.damage, stun: s.stun || 0, applied: false, src: w });
+      }
+      _pool.length = 0;
+      return true;
+    },
+  },
+  // Peachone-style familiar: calls allied comrades who pick their own fights
+  summon: {
+    fire(w, s) {
+      const id = w.def.ally || 'comrade';
+      const room = Math.max(0, Math.round(s.max) - countAlive(id));
+      if (room <= 0) return false;
+      const n = Math.min(room, Math.max(1, Math.round(s.amount)));
+      for (let i = 0; i < n; i++) {
+        const a = player.facing + Math.PI + rand(-1.2, 1.2), d = rand(26, 44);
+        const e = spawnEnemy(id, player.x + Math.cos(a) * d, player.y + Math.sin(a) * d);
+        e.hp = e.maxHp = s.hp; e.damage = s.damage; e.speed = s.speed || e.speed; e.scaling = s.scaling || 0;
+        e.lifeT = s.duration; e.expires = !player.allyPermanent; e.src = w;
+        for (let k = 0; k < 6 && particles.length < PARTICLE_MAX; k++) {
+          const pa = Math.random() * TAU, sp = rand(20, 80);
+          particles.push({ x: e.x, y: e.y, vx: Math.cos(pa) * sp, vy: Math.sin(pa) * sp, t: 0, life: 0.4, color: k % 2 ? '#c8202a' : '#141418', size: 3 });
+        }
+      }
+      addText(player.x, player.y - 34, 'SOLIDARITY', '#ff6a6a', 13);
+      playSound('select', 0.6, 0.6);
+      return true;
+    },
+  },
+  // aura buff: cooldown reduction for the player and every ally inside (read via auraHaste);
+  // the "fire" is only the visual pulse
+  buff_aura: {
+    fire(w, s) { w.pulse = game.time; return true; },
+    draw(w, s) {
+      const x = player.x - cam.x, y = player.y - cam.y;
+      const p = clamp((game.time - (w.pulse == null ? -9 : w.pulse)) / s.cooldown, 0, 1);
+      ctx.strokeStyle = w.def.color; ctx.fillStyle = w.def.color;
+      ctx.globalAlpha = 0.06;
+      ctx.beginPath(); ctx.arc(x, y, s.radius, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 0.28; ctx.lineWidth = 1.5;
+      ctx.setLineDash([10, 8]); ctx.lineDashOffset = -game.time * 30;
+      ctx.beginPath(); ctx.arc(x, y, s.radius, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < 3; i++) {
+        const q = (p + i / 3) % 1;
+        ctx.globalAlpha = 0.3 * (1 - q); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 16 + q * (s.radius - 16), 0, TAU); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // the speaker stack itself, towed behind the player
+      const fx = Math.cos(player.facing) >= 0 ? 1 : -1;
+      const sx = x - fx * 22, sy = y + 4;
+      ctx.fillStyle = '#1a1a20'; ctx.fillRect(sx - 6, sy - 16, 12, 18);
+      ctx.fillStyle = '#8a5cff'; ctx.beginPath(); ctx.arc(sx, sy - 10, 3.5, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy - 2, 2.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#444'; ctx.fillRect(sx - 7, sy + 2, 14, 2);
+    },
+  },
+  // passive proc: every cooldown, a low chance that a weak enemy nearby reads the leaflet and switches sides
+  proc_convert: {
+    fire(w, s) {
+      w.pulse = game.time;
+      const tries = Math.max(1, Math.round(s.amount));
+      for (let k = 0; k < tries; k++) {
+        if (Math.random() >= s.chance) continue;
+        _pool.length = 0;
+        const r2 = s.range * s.range;
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.dead || !e.hostile || !e.type.weak) continue;
+          const dx = e.x - player.x, dy = e.y - player.y;
+          if (dx * dx + dy * dy <= r2) _pool.push(e);
+        }
+        if (!_pool.length) break;
+        const a = convertUnit(_pool[(Math.random() * _pool.length) | 0], w.def.ally || 'defector', 'ally');
+        a.hp = a.maxHp = s.hp; a.lifeT = s.duration; a.expires = !player.allyPermanent; a.src = w; a.scaling = 0.1;
+        addText(a.x, a.y - 26, 'DEFECTED', '#ff9a9a');
+      }
+      _pool.length = 0;
+      return true;
+    },
+  },
+};
+
+// lobbed projectile that becomes a ZONES[w.def.zone] effect where it lands
+function lobZone(w, s, tx, ty, i) {
+  // a `line` weapon lays its zone across the throw direction: a wall between us and them
+  const ang = Math.atan2(ty - player.y, tx - player.x) + Math.PI / 2;
+  projectiles.push({
+    kind: w.def.projectile || 'molotov', lob: true, sx: player.x, sy: player.y, tx, ty, x: player.x, y: player.y, h: 0,
+    t: 0, delay: i * 0.12, flight: s.flight, rot: 0, spin: rand(6, 10),
+    zone: { type: w.def.line ? 'line' : 'zone', zone: w.def.zone || 'fire', r: s.radius, len: s.length || 0, ang, damage: s.damage, tick: s.tick, dur: s.duration, stats: s }, src: w,
+  });
+}
+
+function updateWeapons(dt) {
+  const rate = 1 + auraHaste(player.x, player.y);
+  for (const w of player.weapons) {
+    w.cd -= dt * rate;
+    if (w.cd <= 0) {
+      const fam = FAMILIES[w.def.family];
+      if (!fam) { w.cd = 1; continue; }
+      const fired = fam.fire(w, w.stats);
+      if (fired === false) { w.cd = 0.1; continue; }   // retry shortly (no target)
+      w.cd = Math.max(0.02, w.cd + w.stats.cooldown);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+//  PROJECTILES  (generic; `kind` selects the drawer, flags select motion)
+// ---------------------------------------------------------------------
+function projectileHit(p, e) {
+  damageEnemy(e, p.damage);
+  if (p.kb) {
+    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const k = p.kb / (e.mass || 1);
+    e.kbx += dx / d * k; e.kby += dy / d * k;
+  }
+}
+function updateProjectiles(dt) {
+  let j = 0;
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    let keep = true;
+    if (p.delay > 0) { p.delay -= dt; if (p.delay > 0) { projectiles[j++] = p; continue; } }
+    p.t += dt; p.rot += p.spin * dt;
+    if (p.lob) {
+      // parabolic lob from (sx,sy) to (tx,ty)
+      const f = clamp(p.t / p.flight, 0, 1);
+      p.x = p.sx + (p.tx - p.sx) * f; p.y = p.sy + (p.ty - p.sy) * f;
+      p.h = Math.sin(f * Math.PI) * 70;
+      if (f >= 1) {
+        const z = p.zone;
+        effects.push({ type: z.type || 'zone', zone: z.zone, x: p.tx, y: p.ty, r: z.r, len: z.len || 0, ang: z.ang || 0, damage: z.damage, tick: z.tick, acc: 0, t: 0, dur: z.dur, seed: Math.random() * 100, stats: z.stats });
+        const Z = ZONES[z.zone] || {};
+        burst(p.tx, p.ty, 8, Z.splash || ['#ffb347', '#ff5e2a'], { sp0: 30, sp1: 140, vy: -30, grav: 160 });
+        if (Z.sound) playSound(Z.sound, 0.7, Z.pitch || 1);
+        keep = false;
+      }
+    } else if (p.boomerang) {
+      if (p.phase === 0) {
+        const mv = p.speed * dt;
+        p.x += Math.cos(p.ang) * mv; p.y += Math.sin(p.ang) * mv; p.dist += mv;
+        if (p.dist >= p.range) { p.phase = 1; p.hit.clear(); }
+      } else {
+        const dx = player.x - p.x, dy = player.y - p.y, d = Math.hypot(dx, dy);
+        const mv = p.speed * 1.2 * dt;
+        if (d <= mv + 14) keep = false;
+        else { p.x += dx / d * mv; p.y += dy / d * mv; p.ang = Math.atan2(dy, dx); }
+      }
+      if (p.t > p.life) keep = false;
+      if (keep) forEachEnemyNear(p.x, p.y, p.r, (e) => { if (!p.hit.has(e)) { p.hit.add(e); projectileHit(p, e); } });
+    } else {
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.t > p.life) keep = false;
+      if (keep) forEachEnemyNear(p.x, p.y, p.r, (e) => {
+        if (p.pierce <= 0 || p.hit.has(e)) return;
+        p.hit.add(e); projectileHit(p, e); p.pierce--;
+        if (p.pierce <= 0) keep = false;
+      });
+    }
+    if (keep) projectiles[j++] = p;
+  }
+  projectiles.length = j;
+}
+
+// ---------------------------------------------------------------------
+//  EFFECTS (transient entities: hitboxes + visuals)
+// ---------------------------------------------------------------------
+const ZONES = {
+  fire: {
+    splash: ['#ffb347', '#ffb347', '#ffb347', '#ff5e2a'], sound: 'shatter',
+    onTick(ef, e) { damageEnemy(e, ef.damage, true); if (Math.random() < 0.15 && particles.length < PARTICLE_MAX) particles.push({ x: e.x + rand(-6, 6), y: e.y - 8, vx: rand(-10, 10), vy: rand(-60, -30), t: 0, life: 0.4, color: '#ffb347', size: 3 }); },
+    draw(ef, x, y) {
+      const p = ef.t / ef.dur;
+      const fade = p > 0.75 ? (1 - p) / 0.25 : 1;
+      const flick = 0.85 + 0.15 * Math.sin(game.time * 23 + ef.seed);
+      ctx.globalAlpha = 0.5 * fade;
+      ctx.fillStyle = '#7a1e10';
+      ctx.beginPath(); ctx.ellipse(x, y, ef.r, ef.r * 0.75, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e8501f';
+      ctx.beginPath(); ctx.ellipse(x, y, ef.r * 0.72 * flick, ef.r * 0.52 * flick, 0, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 0.75 * fade;
+      ctx.fillStyle = '#ffb347';
+      for (let i = 0; i < 6; i++) {
+        const a = ef.seed + i * 1.05 + game.time * (1.5 + (i % 3) * 0.4);
+        const rr = ef.r * (0.25 + 0.4 * ((Math.sin(a * 1.7) + 1) / 2));
+        const fx = x + Math.cos(a) * rr, fy = y + Math.sin(a) * rr * 0.75;
+        const hgt = 6 + 6 * Math.abs(Math.sin(game.time * 9 + i + ef.seed));
+        ctx.beginPath(); ctx.moveTo(fx - 4, fy); ctx.lineTo(fx, fy - hgt); ctx.lineTo(fx + 4, fy); ctx.closePath(); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    },
+  },
+  // paint splatter: light damage, slows and blinds (ranged enemies lose accuracy)
+  paint: {
+    splash: ['#e04ea8', '#ff8ad0', '#c93a90'], sound: 'shatter', pitch: 0.7,
+    onTick(ef, e) {
+      if (ef.damage > 0) damageEnemy(e, ef.damage, true);
+      if (e.type.statusImmune) return;
+      const st = ef.stats || {};
+      e.slowT = Math.max(e.slowT, st.slowDur || 1.2);
+      e.slowF = clamp(st.slow == null ? 0.5 : st.slow, 0.15, 1);
+      e.blindT = Math.max(e.blindT, st.blind || 2);
+    },
+    draw(ef, x, y) {
+      const p = ef.t / ef.dur;
+      const fade = p > 0.7 ? (1 - p) / 0.3 : 1;
+      const sd = (ef.seed * 100) | 0;
+      ctx.globalAlpha = 0.55 * fade;
+      ctx.fillStyle = '#c93a90';
+      ctx.beginPath(); ctx.ellipse(x, y, ef.r * 0.85, ef.r * 0.65, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e04ea8';
+      for (let i = 0; i < 7; i++) {
+        const a = ef.seed * 7 + i * 0.9, rr = ef.r * (0.45 + 0.5 * hash2(i, sd));
+        const bx = x + Math.cos(a) * rr, by = y + Math.sin(a) * rr * 0.75;
+        ctx.beginPath(); ctx.arc(bx, by, 3 + 5 * hash2(i + 9, sd), 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 0.7 * fade;
+      ctx.fillStyle = '#ff9ad8';
+      ctx.beginPath(); ctx.ellipse(x - ef.r * 0.2, y - ef.r * 0.15, ef.r * 0.28, ef.r * 0.16, -0.4, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    },
+  },
+  // smoke: no damage; enemies inside lose their target and wander, and while the
+  // player stands inside, ranged enemies hold fire
+  smoke: {
+    splash: ['#c8ccd6', '#9aa0ad'], hidesPlayer: true, sound: 'swing', pitch: 0.45,
+    onTick(ef, e) {
+      if (e.type.statusImmune) return;
+      e.lostT = Math.max(e.lostT, (ef.stats && ef.stats.lost) || 0.5);
+    },
+    draw(ef, x, y) {
+      const p = ef.t / ef.dur;
+      const fade = p > 0.65 ? (1 - p) / 0.35 : 1;
+      const grow = Math.min(1, ef.t / 0.5);
+      ctx.globalAlpha = 0.30 * fade;
+      for (let i = 0; i < 7; i++) {
+        const a = ef.seed + i * 0.9 + game.time * 0.35 * (i % 2 ? 1 : -1);
+        const rr = ef.r * (0.12 + 0.5 * grow) * (0.7 + 0.3 * hash2(i, (ef.seed * 100) | 0));
+        const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.8;
+        ctx.fillStyle = i % 2 ? '#aab0bd' : '#858b98';
+        ctx.beginPath(); ctx.arc(px, py, ef.r * 0.45 * grow, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 0.22 * fade;
+      ctx.fillStyle = '#d5d9e2';
+      ctx.beginPath(); ctx.arc(x, y - 4, ef.r * 0.5 * grow, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    },
+  },
+};
+
+const EFFECT_TYPES = {
+  swing: {
+    update(ef, dt) {
+      ef.t += dt;
+      if (!ef.applied && ef.t >= ef.delay) {
+        ef.applied = true; ef.x = player.x; ef.y = player.y; ef.ang = player.facing + ef.side;
+        applySwing(ef);
+      }
+      return ef.t < ef.delay + ef.dur;
+    },
+    draw(ef) {
+      if (!ef.applied) return;
+      const p = clamp((ef.t - ef.delay) / ef.dur, 0, 1);
+      ctx.save();
+      ctx.translate(ef.x - cam.x, ef.y - cam.y);
+      ctx.rotate(ef.ang);
+      ctx.globalAlpha = 0.55 * (1 - p);
+      ctx.fillStyle = '#f4f0e6';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, ef.range, -ef.arc / 2, ef.arc / 2); ctx.closePath(); ctx.fill();
+      // the bat itself sweeping through the arc
+      ctx.globalAlpha = 1;
+      const a = -ef.arc / 2 + ef.arc * p;
+      ctx.rotate(a);
+      ctx.strokeStyle = ef.color || '#8a5a2b'; ctx.lineWidth = ef.stun ? 7 : 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(ef.range - 6, 0); ctx.stroke();
+      ctx.strokeStyle = '#3a2412'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(18, 0); ctx.stroke();
+      ctx.restore();
+    },
+  },
+  // ground line (Firewall): a ZONES entry laid along a segment instead of a disc
+  line: {
+    ground: true,
+    update(ef, dt) {
+      ef.t += dt; ef.acc += dt;
+      const Z = ZONES[ef.zone];
+      while (ef.acc >= ef.tick) {
+        ef.acc -= ef.tick;
+        if (Z && Z.onTick) forEachEnemyNearLine(ef, (e) => Z.onTick(ef, e));
+      }
+      return ef.t < ef.dur;
+    },
+    draw(ef) {
+      const x = ef.x - cam.x, y = ef.y - cam.y, pad = ef.len / 2 + ef.r + 20;
+      if (x < -pad || y < -pad || x > W + pad || y > H + pad) return;
+      const Z = ZONES[ef.zone];
+      if (!Z || !Z.draw) return;
+      const n = Math.max(2, Math.round(ef.len / (ef.r * 1.1))), stepL = ef.len / (n - 1);
+      const hx = Math.cos(ef.ang), hy = Math.sin(ef.ang);
+      _sub.t = ef.t; _sub.dur = ef.dur; _sub.r = ef.r * 1.2;
+      for (let i = 0; i < n; i++) {
+        const o = (i - (n - 1) / 2) * stepL;
+        _sub.seed = ef.seed + i * 3.7;
+        Z.draw(_sub, x + hx * o, y + hy * o);
+      }
+    },
+  },
+  // ground zone: ticks damage on everything inside (data in ZONES[ef.zone])
+  zone: {
+    ground: true,
+    update(ef, dt) {
+      ef.t += dt; ef.acc += dt;
+      const Z = ZONES[ef.zone];
+      while (ef.acc >= ef.tick) {
+        ef.acc -= ef.tick;
+        if (Z && Z.onTick) forEachEnemyNear(ef.x, ef.y, ef.r, (e) => Z.onTick(ef, e));
+      }
+      if (Z && Z.hidesPlayer) {
+        const dx = player.x - ef.x, dy = player.y - ef.y;
+        if (dx * dx + dy * dy < ef.r * ef.r) game.hiddenTick = game.tick;
+      }
+      return ef.t < ef.dur;
+    },
+    draw(ef) {
+      const x = ef.x - cam.x, y = ef.y - cam.y;
+      if (x < -ef.r - 20 || y < -ef.r - 20 || x > W + ef.r + 20 || y > H + ef.r + 20) return;
+      const Z = ZONES[ef.zone];
+      if (Z && Z.draw) Z.draw(ef, x, y);
+    },
+  },
+  // banners circling the player; each banner hits a given enemy at most once per `tick`
+  orbit: {
+    update(ef, dt) {
+      ef.t += dt;
+      const ang = ef.ang0 + ef.spd * ef.t;
+      const unfurl = ef.t < 0.25 ? ef.t / 0.25 : 1;
+      const tail = ef.dur - ef.t < 0.25 ? (ef.dur - ef.t) / 0.25 : 1;
+      const rad = ef.rad * Math.min(unfurl, tail);
+      for (let i = 0; i < ef.n; i++) {
+        const a = ang + i * TAU / ef.n;
+        const bx = player.x + Math.cos(a) * rad, by = player.y + Math.sin(a) * rad;
+        forEachEnemyNear(bx, by, ef.r, (e) => {
+          const lastHit = ef.last.get(e);
+          if (lastHit != null && ef.t - lastHit < ef.tick) return;
+          ef.last.set(e, ef.t);
+          damageEnemy(e, ef.damage);
+          // shove along the sweep and outward from the player
+          const tx = -Math.sin(a), ty = Math.cos(a);
+          const ox = e.x - player.x, oy = e.y - player.y, od = Math.hypot(ox, oy) || 1;
+          const k = ef.kb / (e.mass || 1);
+          e.kbx += (tx * 0.6 + ox / od * 0.8) * k; e.kby += (ty * 0.6 + oy / od * 0.8) * k;
+          if (ef.stun) stunEnemy(e, ef.stun);
+        });
+      }
+      if (ef.last.size > 400) ef.last.clear();
+      return ef.t < ef.dur;
+    },
+    // (draw below)
+    draw(ef) {
+      const ang = ef.ang0 + ef.spd * ef.t;
+      const unfurl = ef.t < 0.25 ? ef.t / 0.25 : 1;
+      const tail = ef.dur - ef.t < 0.25 ? (ef.dur - ef.t) / 0.25 : 1;
+      const rad = ef.rad * Math.min(unfurl, tail);
+      const px = player.x - cam.x, py = player.y - cam.y;
+      for (let i = 0; i < ef.n; i++) {
+        const a = ang + i * TAU / ef.n;
+        const bx = px + Math.cos(a) * rad, by = py + Math.sin(a) * rad;
+        // flag trails behind the direction of travel
+        const tx = -Math.sin(a), side = tx < 0 ? 1 : -1;
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath(); ctx.ellipse(bx, by + 10, 7, 3, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#d9d4c7'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(bx, by + 9); ctx.lineTo(bx, by - 20); ctx.stroke();
+        const wave = Math.sin(game.time * 14 + i) * 2;
+        ctx.fillStyle = '#c8202a';
+        ctx.beginPath(); ctx.moveTo(bx, by - 20); ctx.lineTo(bx + side * 18, by - 18 + wave); ctx.lineTo(bx + side * 18, by - 6 + wave); ctx.lineTo(bx, by - 8); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#141418';
+        ctx.beginPath(); ctx.moveTo(bx, by - 8); ctx.lineTo(bx + side * 18, by - 6 + wave); ctx.lineTo(bx + side * 18, by - 18 + wave); ctx.closePath(); ctx.fill();
+      }
+    },
+  },
+  // Flare: streaks down from above onto a marked enemy and bursts on landing
+  strike: {
+    update(ef, dt) {
+      ef.t += dt;
+      if (!ef.applied && ef.t >= ef.delay + ef.fall) {
+        ef.applied = true;
+        forEachEnemyNear(ef.x, ef.y, ef.r, (e) => {
+          damageEnemy(e, ef.damage);
+          const dx = e.x - ef.x, dy = e.y - ef.y, d = Math.hypot(dx, dy) || 1;
+          const k = 120 / (e.mass || 1);
+          e.kbx += dx / d * k; e.kby += dy / d * k;
+          if (ef.stun) stunEnemy(e, ef.stun);
+        });
+        addShake(1.5);
+        playSound('boom', 0.6, 1.3);
+        burst(ef.x, ef.y, 10, ['#ff4a3a', '#ff4a3a', '#fff1c0'], { sp0: 40, sp1: 180, vy: -40, grav: 200, life0: 0.3, life1: 0.55 });
+      }
+      return ef.t < ef.delay + ef.fall + 0.45;
+    },
+    draw(ef) {
+      if (ef.t < ef.delay) return;
+      const x = ef.x - cam.x, y = ef.y - cam.y;
+      if (x < -60 || x > W + 60 || y < -320 || y > H + 60) return;
+      if (!ef.applied) {
+        const f = clamp((ef.t - ef.delay) / ef.fall, 0, 1);
+        ctx.strokeStyle = 'rgba(255,74,58,0.7)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, ef.r * (0.4 + 0.6 * f), 0, TAU); ctx.stroke();
+        const fy = y - (1 - f) * 280;
+        ctx.strokeStyle = 'rgba(255,120,80,0.6)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x + 12 * (1 - f), fy - 46); ctx.lineTo(x, fy); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,74,58,0.5)'; ctx.beginPath(); ctx.arc(x, fy, 8, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#fff1c0'; ctx.beginPath(); ctx.arc(x, fy, 4, 0, TAU); ctx.fill();
+      } else {
+        const p = clamp((ef.t - ef.delay - ef.fall) / 0.45, 0, 1);
+        ctx.globalAlpha = 1 - p;
+        ctx.fillStyle = '#ff4a3a'; ctx.beginPath(); ctx.arc(x, y, ef.r * (0.5 + 0.5 * p), 0, TAU); ctx.fill();
+        ctx.fillStyle = '#fff1c0'; ctx.beginPath(); ctx.arc(x, y, ef.r * 0.45 * (1 - p), 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, ef.r * (0.6 + 0.6 * p), 0, TAU); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    },
+  },
+};
+
+const _sub = { t: 0, dur: 1, r: 10, seed: 0 };
+// calls fn(e) for each hostile overlapping the segment of ef (centre, ang, len, half-width r)
+function forEachEnemyNearLine(ef, fn) {
+  const hx = Math.cos(ef.ang), hy = Math.sin(ef.ang), half = ef.len / 2;
+  forEachEnemyNear(ef.x, ef.y, half + ef.r, (e) => {
+    const dx = e.x - ef.x, dy = e.y - ef.y;
+    const along = dx * hx + dy * hy, perp = Math.abs(dy * hx - dx * hy);
+    if (Math.abs(along) <= half + e.r && perp <= ef.r + e.r) fn(e);
+  });
+}
+function applySwing(ef) {
+  for (const e of enemies) {
+    if (e.dead || !e.hostile) continue;
+    const dx = e.x - ef.x, dy = e.y - ef.y;
+    const d = Math.hypot(dx, dy);
+    if (d > ef.range + e.r) continue;
+    if (d > e.r + 2) {
+      const a = Math.atan2(dy, dx);
+      if (Math.abs(angDiff(a, ef.ang)) > ef.arc / 2 + Math.asin(Math.min(1, e.r / d))) continue;
+    }
+    damageEnemy(e, ef.damage);
+    const k = ef.kb / (e.mass || 1);
+    const ux = d > 0.01 ? dx / d : Math.cos(ef.ang), uy = d > 0.01 ? dy / d : Math.sin(ef.ang);
+    e.kbx += ux * k; e.kby += uy * k;
+    if (ef.stun) stunEnemy(e, ef.stun);
+  }
+}
+
+function updateEffects(dt) {
+  let j = 0;
+  for (let i = 0; i < effects.length; i++) {
+    const ef = effects[i];
+    const T = EFFECT_TYPES[ef.type];
+    if (T && T.update(ef, dt)) effects[j++] = ef;
+  }
+  effects.length = j;
+}
+
+// ---------------------------------------------------------------------
+//  ENEMIES
+// ---------------------------------------------------------------------
+function hpMul(t) { return 1 + (t / 60) * ENEMY_SCALING.hpPerMinute; }
+function speedMul(t) { return Math.min(ENEMY_SCALING.speedCap, 1 + (t / 60) * ENEMY_SCALING.speedPerMinute); }
+
+function spawnEnemy(typeId, x, y) {
+  const T = ENEMY_TYPES[typeId];
+  const t = game.elapsed;
+  const faction = T.faction || 'hostile', hostile = faction === 'hostile';
+  const S = stageDef();
+  const hp = T.hp * (hostile ? hpMul(t) * S.hp : 1);
+  const e = {
+    type: T, look: T.sprite, faction, hostile, x, y, r: T.radius, hp, maxHp: hp,
+    speed: (T.disguised ? T.walk : T.speed) * (hostile ? speedMul(t) * S.speed : 1) * rand(0.92, 1.08),
+    damage: T.damage, hitCd: rand(0, 0.3), kbx: 0, kby: 0, flash: 0, stun: 0, dead: false,
+    xp: T.xp, mass: T.mass || 1, anim: Math.random() * 10, facing: Math.random() < 0.5 ? -1 : 1, idx: 0, seed: Math.random() * TAU,
+    group: null, slot: 0, _d2: 0, variant: (Math.random() * 4) | 0, born: game.time,
+    // status (set by zones / auras), effective multipliers recomputed every frame
+    spdMul: 1, dmgMul: 1, spd: T.speed, buff: null, slowT: 0, slowF: 1, blindT: 0, lostT: 0,
+    fireCd: rand(1.5, 3), shotAnim: 0, strafe: 1, strafeT: 0, wanderT: rand(0, 1.5), wanderA: 0, ang: 0, appear: 0,
+    lifeT: T.lifetime || 0, expires: !!T.lifetime,
+    // crowd / disguise / ally state
+    goal: null, idle: false, fleeT: 0, fleeX: 0, fleeY: 0, disguised: !!T.disguised, actT: T.act ? rand(T.act.min, T.act.max) : 0,
+    convertCd: 0, revealT: 0, target: null, retargetT: 0, hurtCd: 0, punch: 0, scaling: 0, src: null,
+    // boss / order state: a directive from Die Funktionärin (dash to a point, timed buff), and
+    // the podium unit's own pattern timers
+    orderT: 0, orderX: 0, orderY: 0, orderSpd: 0, orderBuffT: 0, orderBuff: null, orderFx: 0,
+    dmgAcc: 0, dmgT: 0,   // damage-number merging window (see damageEnemy)
+    hoarse: false, speak: 0, gesture: 0, spawnT: 1.5, orderTimer: 3, orderIdx: 0, aideTimer: 0, ampsAlive: 0, amps: null, owner: null, homeX: x, homeY: y,
+    // Black bloc mask: plain brawlers take a moment to pick the player out of the street
+    acquireT: (hostile && (T.behavior === 'chase' || T.behavior === 'swarm') && player) ? player.mods.acquire * rand(0.6, 1.4) : 0,
+  };
+  if (e.disguised) game.nipsterHidden++;
+  enemies.push(e);
+  return e;
+}
+// swaps a unit's type and side in place: the Nipster recruiting a bystander, or a flyer
+// turning an enemy. Position, look variant and animation carry over.
+function convertUnit(e, typeId, faction) {
+  const T = ENEMY_TYPES[typeId];
+  const hostile = faction === 'hostile', t = game.elapsed;
+  e.type = T; e.faction = faction; e.hostile = hostile; e.disguised = false;
+  if (T.sprite !== 'keep') e.look = T.sprite;
+  e.maxHp = T.hp * (hostile ? hpMul(t) : 1); e.hp = e.maxHp;
+  e.speed = T.speed * (hostile ? speedMul(t) : 1) * rand(0.92, 1.08);
+  e.damage = T.damage; e.xp = T.xp; e.mass = T.mass || 1; e.r = T.radius;
+  e.hitCd = 0.3; e.hurtCd = 0; e.kbx = 0; e.kby = 0; e.stun = 0; e.buff = null; e.slowT = 0; e.blindT = 0; e.lostT = 0;
+  e.goal = null; e.target = null; e.idle = false; e.fleeT = 0; e.group = null; e.expires = !!T.lifetime; e.lifeT = T.lifetime || 0;
+  e.appear = 0; e.revealT = 0.6; e.scaling = 0; e.src = null; e.born = game.time - 1; e.dmgAcc = 0; e.dmgT = 0;
+  const col = hostile ? '#2b62c4' : '#c8202a';
+  for (let k = 0; k < 6 && particles.length < PARTICLE_MAX; k++) {
+    const a = Math.random() * TAU, sp = rand(30, 90);
+    particles.push({ x: e.x, y: e.y - 10, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, life: 0.45, color: col, size: 3 });
+  }
+  return e;
+}
+// the disguise comes off: the Nipster turns hostile, fast, and starts counting as an enemy
+function revealNipster(e) {
+  if (!e.disguised) return;
+  const T = e.type;
+  e.disguised = false; e.faction = 'hostile'; e.hostile = true;
+  e.speed = T.speed * speedMul(game.elapsed) * rand(0.95, 1.05);
+  e.goal = null; e.idle = false; e.fleeT = 0; e.revealT = 0.6; e.convertCd = 0; e.hitCd = 0.4;
+  game.nipsterRevealed++;
+  addText(e.x, e.y - 30, 'NIPSTER!', '#7fb4ff', 14, 0.9);
+  playSound('reveal'); addShake(1);
+  for (let k = 0; k < 8 && particles.length < PARTICLE_MAX; k++) {
+    const a = Math.random() * TAU, sp = rand(30, 110);
+    particles.push({ x: e.x, y: e.y - 10, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, life: 0.5, color: k % 2 ? '#2b62c4' : '#ffffff', size: 3 });
+  }
+}
+function spawnRadius() { return Math.hypot(W, H) / 2 + 40; }
+// spawns one enemy or one whole pack at the given point; returns count spawned
+function spawnGroupAt(typeId, x, y) {
+  const T = ENEMY_TYPES[typeId];
+  game.lastSpawn[typeId] = game.elapsed;
+  if (!T.pack) { spawnEnemy(typeId, x, y); return 1; }
+  const P = T.pack;
+  if (P.shape === 'ring') {
+    // a blockade dropped around the player, with a gap of `open` (fraction of the circle)
+    const cx = player.x, cy = player.y;
+    const open = P.open || 0, start = Math.random() * TAU, span = TAU * (1 - open);
+    for (let i = 0; i < P.count; i++) {
+      const a = start + open * TAU / 2 + span * (i + 0.5) / P.count;
+      const e = spawnEnemy(typeId, cx + Math.cos(a) * P.radius, cy + Math.sin(a) * P.radius);
+      e.appear = 0.5 + i * 0.03; e.ang = a + Math.PI / 2;
+    }
+  } else if (P.shape === 'line') {
+    const dx = player.x - x, dy = player.y - y, d = Math.hypot(dx, dy) || 1;
+    const g = { x, y, hx: dx / d, hy: dy / d, n: P.count, spacing: P.spacing, speed: T.speed * speedMul(game.elapsed), tick: -1, rejoin: -1 };
+    for (let i = 0; i < P.count; i++) {
+      const lat = (i - (P.count - 1) / 2) * P.spacing;
+      const e = spawnEnemy(typeId, x - g.hy * lat, y + g.hx * lat);
+      e.group = g; e.slot = i;
+    }
+  } else {
+    for (let i = 0; i < P.count; i++) {
+      const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * P.spread;
+      spawnEnemy(typeId, x + Math.cos(a) * d, y + Math.sin(a) * d);
+    }
+  }
+  return P.count;
+}
+function spawnAtEdge(typeId, ang, spread) {
+  const a = ang == null ? Math.random() * TAU : ang;
+  const R = spawnRadius() + (spread ? rand(0, spread) : 0);
+  const a2 = spread ? a + rand(-0.5, 0.5) : a;
+  return spawnGroupAt(typeId, player.x + Math.cos(a2) * R, player.y + Math.sin(a2) * R);
+}
+// types with `after` wait for that many seconds, types with minGap (blockades, Nipsters)
+// cannot repeat within that gap, and types with maxAlive (support / ranged) cannot pile up
+function typeBlocked(id) {
+  const T = ENEMY_TYPES[id];
+  if (T.after && game.elapsed < T.after) return true;
+  if (T.minGap && game.elapsed - (game.lastSpawn[id] == null ? -1e9 : game.lastSpawn[id]) < T.minGap) return true;
+  if (T.maxAlive && countAlive(id) >= T.maxAlive) return true;
+  return false;
+}
+function pickType(types) {
+  const ids = Object.keys(types);
+  let id = weightedPick(ids, (k) => types[k]);
+  if (typeBlocked(id)) {
+    // fall back to the plain mob (never to another gated type)
+    const rest = ids.filter((k) => k !== id && !ENEMY_TYPES[k].minGap && !typeBlocked(k));
+    if (rest.length) id = weightedPick(rest, (k) => types[k]);
+  }
+  return id;
+}
+// crowd: one neutral unit placed around the player (inside the loiter ring when `near`,
+// otherwise just off-screen so it walks in)
+function spawnCrowdUnit(typeId, near) {
+  const a = Math.random() * TAU;
+  const d = near ? rand(CROWD.ring.min, Math.min(CROWD.ring.max, Math.min(W, H) * 0.42)) : spawnRadius() + rand(0, 40);
+  const e = spawnEnemy(typeId, player.x + Math.cos(a) * d, player.y + Math.sin(a) * d);
+  game.lastSpawn[typeId] = game.elapsed;
+  return e;
+}
+function spawnCrowd(n, near) { for (let i = 0; i < n; i++) spawnCrowdUnit(pickType(CROWD.types), near); }
+function updateCrowd(dt) {
+  game.crowdTimer -= dt;
+  if (game.crowdTimer <= 0) {
+    game.crowdTimer = CROWD.interval;
+    if (game.nNeutral < CROWD.target) spawnCrowdUnit(pickType(CROWD.types), false);
+  }
+  // a Nipster slips into the crowd on a schedule of its own, whatever the crowd count
+  game.nipsterTimer -= dt;
+  if (game.nipsterTimer <= 0) {
+    game.nipsterTimer = CROWD.nipsterEvery;
+    if (!typeBlocked('nipster') && !game.ended) spawnCrowdUnit('nipster', false);
+  }
+}
+function countAlive(typeId) {
+  let n = 0;
+  for (let i = 0; i < enemies.length; i++) if (!enemies[i].dead && enemies[i].type.id === typeId) n++;
+  return n;
+}
+function currentWave() {
+  let w = WAVES[0];
+  for (const x of WAVES) if (game.elapsed >= x.t) w = x;
+  return w;
+}
+function updateSpawner(dt) {
+  if (game.ended) return;
+  const B = game.boss;
+  if (B && !B.dead && B.type.pausesWaves) return;   // Der Redner's speech is the wave now
+  const wv = currentWave(), S = stageDef();
+  const max = wv.max * S.max;
+  game.spawnTimer -= dt;
+  if (game.spawnTimer <= 0) {
+    game.spawnTimer += wv.interval * S.interval;
+    if (game.nHostile < max) spawnAtEdge(pickType(wv.types));
+  }
+  if (wv.burst) {
+    game.burstTimer -= dt;
+    if (game.burstTimer <= 0) {
+      game.burstTimer = wv.burst.every;
+      let n = Math.min(wv.burst.count, max - game.nHostile);
+      const ang = Math.random() * TAU;
+      let guard = 0;
+      while (n > 0 && guard++ < 64) n -= spawnAtEdge(pickType(wv.burst.types || wv.types), ang, 90);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+//  STAGES + BOSSES
+// ---------------------------------------------------------------------
+function startStage(i) {
+  const S = STAGES[i];
+  game.stage = i + 1; game.stageT = 0; game.boss = null;
+  if (i > 0) game.stageFx = 0.6;
+  showBanner('DISTRICT ' + (i + 1) + ': ' + S.name.toUpperCase(), '#ffffff');
+}
+function updateStage(dt) {
+  if (game.ended) return;
+  game.stageT += dt;
+  const S = stageDef();
+  if (!game.boss && game.stageT >= S.bossAt) spawnBoss(S.boss);
+}
+// the podium goes up inside the view, on a random side of the player
+function spawnBoss(id) {
+  const T = ENEMY_TYPES[id];
+  const a = Math.random() * TAU;
+  const d = Math.max(170, Math.min(300, (W / 2 - 50) / Math.max(0.05, Math.abs(Math.cos(a))), (H / 2 - 90) / Math.max(0.05, Math.abs(Math.sin(a)))));
+  const x = player.x + Math.cos(a) * d, y = player.y + Math.sin(a) * d;
+  const e = spawnEnemy(id, x, y);
+  e.appear = 1.0; e.facing = Math.cos(a) > 0 ? -1 : 1; e.amps = [];
+  if (T.amps) {
+    // loudspeakers face the crowd: fanned out on the player's side of the podium
+    const n = T.amps.count, toward = a + Math.PI;
+    for (let i = 0; i < n; i++) {
+      const aa = toward + (i - (n - 1) / 2) * 1.05;
+      const amp = spawnEnemy(T.amps.type, x + Math.cos(aa) * T.amps.ring, y + Math.sin(aa) * T.amps.ring);
+      amp.appear = 1.1 + i * 0.12; amp.owner = e; e.amps.push(amp);
+    }
+    e.ampsAlive = n;
+  }
+  if (T.aides) for (let i = 0; i < T.aides.count; i++) spawnAide(e, i);
+  game.boss = e; game.bossesSpawned++;
+  addShake(5);
+  playSound('boss');
+  showBanner(T.name.toUpperCase() + ' TAKES THE PODIUM', '#7fb4ff');
+  return e;
+}
+function spawnAide(boss, i) {
+  const A = boss.type.aides;
+  const side = i % 2 ? 1 : -1;
+  const e = spawnEnemy(A.type, boss.x + side * A.ring, boss.y + 10);
+  e.owner = boss; e.appear = 0.6;
+  return e;
+}
+// the podium is left too far behind: the rally re-forms at the edge of the view
+function relocateBoss(e) {
+  const R = spawnRadius(), a = Math.random() * TAU;
+  const nx = player.x + Math.cos(a) * R * 0.85, ny = player.y + Math.sin(a) * R * 0.85;
+  const dx = nx - e.homeX, dy = ny - e.homeY;
+  e.homeX = nx; e.homeY = ny; e.x = nx; e.y = ny; e.appear = 0.8; e.facing = Math.cos(a) > 0 ? -1 : 1;
+  if (e.amps) for (const am of e.amps) if (!am.dead) { am.x += dx; am.y += dy; am.homeX = am.x; am.homeY = am.y; am.appear = 0.8; }
+  showBanner('THE RALLY MOVES', '#7fb4ff');
+}
+// Die Funktionärin's directives, keyed by ENEMY_TYPES[].orders[].kind
+const ORDERS = {
+  // every fighter on the street gets a timed speed / damage buff
+  rally(boss, O) {
+    let n = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.dead || !e.hostile || e.type.anchored || e.type.thing) continue;
+      e.orderBuff = O.buff; e.orderBuffT = O.dur; e.orderFx = 0.6; n++;
+    }
+    if (n) addText(boss.x, boss.y - 62, 'RALLY', '#7fb4ff');
+  },
+  // the wave is repositioned: a ring of fighters dashes into place around the player
+  encircle(boss, O) {
+    _pool.length = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (e.dead || !e.hostile || e.type.anchored || e.type.solid || e.type.thing || e.group || e.type.behavior === 'support') continue;
+      if (Math.abs(e.x - player.x) > 900 || Math.abs(e.y - player.y) > 900) continue;
+      _pool.push(e);
+    }
+    const n = Math.min(O.count, _pool.length);
+    const a0 = Math.random() * TAU;
+    for (let i = 0; i < n; i++) {
+      const k = i + ((Math.random() * (_pool.length - i)) | 0);
+      const e = _pool[k]; _pool[k] = _pool[i]; _pool[i] = e;
+      const a = a0 + i * TAU / n;
+      e.orderX = player.x + Math.cos(a) * O.radius; e.orderY = player.y + Math.sin(a) * O.radius;
+      e.orderT = 1.4; e.orderSpd = Math.max(240, e.speed * O.dash); e.orderFx = 0.8;
+    }
+    _pool.length = 0;
+    if (n) addText(boss.x, boss.y - 62, 'ENCIRCLE', '#7fb4ff');
+  },
+};
+function issueOrder(boss, O) {
+  const fn = ORDERS[O.kind];
+  if (fn) { fn(boss, O); boss.gesture = 0.9; }
+}
+function bossDefeated(e) {
+  game.bossesDefeated++;
+  if (game.boss === e) game.boss = null;
+  // the amplification comes down with the podium (not kills: nobody was standing there)
+  if (e.amps) for (const a of e.amps) if (!a.dead) {
+    a.dead = true;
+    for (let k = 0; k < 6 && particles.length < PARTICLE_MAX; k++) {
+      const pa = Math.random() * TAU, sp = rand(40, 140);
+      particles.push({ x: a.x, y: a.y - 8, vx: Math.cos(pa) * sp, vy: Math.sin(pa) * sp, t: 0, life: rand(0.3, 0.6), color: k % 2 ? '#1d4fa3' : '#26262e', size: 3 });
+    }
+  }
+  dropChest(e.x + 34, e.y + 6);
+  for (let k = 0; k < 6; k++) dropGem(e.x + rand(-44, 44), e.y + rand(-30, 30), 5);
+  addShake(9);
+  playSound('bossDown');
+  burst(e.x, e.y - 20, 36, ['#2b62c4', '#2b62c4', '#ffffff', '#3a3a44'], { sp0: 60, sp1: 260, vy: -80, grav: 220, life0: 0.5, life1: 1.1, size: 3.5 });
+  showBanner(e.type.name.toUpperCase() + ' SILENCED', '#ffd23a');
+  if (game.stage < STAGES.length) startStage(game.stage); else victory();
+}
+// the last podium falls: the run is won. The world keeps turning for the victory lap, but
+// the street empties: hostiles rout, nothing new arrives, no more level-ups.
+function victory() {
+  game.ended = 'victory'; game.endedAt = game.time; game.victoryAt = game.elapsed; game.rout = true; game.menu = null;
+  player.pendingLevels = 0;
+  enemyShots.length = 0;
+  for (let i = 0; i < enemies.length; i++) { const e = enemies[i]; if (e.hostile) { e.orderT = 0; e.stun = 0; e.orderBuffT = 0; e.buff = null; } }
+  showBanner('THE STREETS ARE OURS', '#ff6a6a');
+  playSound('victory');
+  recordBest();
+}
+
+// keeps the enemy inside a distance band from the player (approach / back off / strafe)
+function holdBand(e, dt, strafeMul) {
+  const H = e.type.hold;
+  const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+  const ux = dx / d, uy = dy / d;
+  let mx, my;
+  if (d > H.max) { mx = ux; my = uy; }
+  else if (d < H.min) { mx = -ux * 0.8; my = -uy * 0.8; }
+  else {
+    e.strafeT -= dt;
+    if (e.strafeT <= 0) { e.strafeT = rand(0.8, 2.0); e.strafe = Math.random() < 0.5 ? -1 : 1; }
+    mx = -uy * e.strafe * strafeMul; my = ux * e.strafe * strafeMul;
+  }
+  e.x += mx * e.spd * dt; e.y += my * e.spd * dt;
+  e.facing = dx < 0 ? -1 : 1;
+  return d;
+}
+
+const BEHAVIORS = {
+  // straight pursuit
+  chase(e, dt) {
+    if (e.stun > 0) return;
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    e.x += dx / d * e.spd * dt; e.y += dy / d * e.spd * dt;
+    e.facing = dx < 0 ? -1 : 1;
+  },
+  // pursuit with a sideways wobble so packs spread into a swarm
+  swarm(e, dt) {
+    if (e.stun > 0) return;
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d, uy = dy / d;
+    const wob = Math.sin(e.anim * 6 + e.seed) * 0.7 * Math.min(1, d / 60);
+    let mx = ux - uy * wob, my = uy + ux * wob;
+    const ml = Math.hypot(mx, my) || 1;
+    e.x += mx / ml * e.spd * dt; e.y += my / ml * e.spd * dt;
+    e.facing = dx < 0 ? -1 : 1;
+  },
+  // marches as a line: a shared anchor advances slowly on the player and each
+  // member holds its lateral slot in the rank
+  formation(e, dt) {
+    if (e.stun > 0) return;
+    const g = e.group;
+    if (!g) return BEHAVIORS.chase(e, dt);
+    if (g.tick !== game.tick) {
+      g.tick = game.tick;
+      const dx = player.x - g.x, dy = player.y - g.y, d = Math.hypot(dx, dy) || 1;
+      // turn gradually so the rank wheels instead of snapping
+      const want = Math.atan2(dy, dx), cur = Math.atan2(g.hy, g.hx);
+      const turned = cur + clamp(angDiff(want, cur), -1.2 * dt, 1.2 * dt);
+      g.hx = Math.cos(turned); g.hy = Math.sin(turned);
+      if (d > 20) { g.x += g.hx * g.speed * e.spdMul * dt; g.y += g.hy * g.speed * e.spdMul * dt; }
+    }
+    const lat = (e.slot - (g.n - 1) / 2) * g.spacing;
+    const tx = g.x - g.hy * lat, ty = g.y + g.hx * lat;
+    const dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy);
+    if (d > 1.5) {
+      const sp = Math.min(d / dt, e.spd * (d > 60 ? 2.2 : 1.5));
+      e.x += dx / d * sp * dt; e.y += dy / d * sp * dt;
+    }
+    e.facing = g.hx < 0 ? -1 : 1;
+  },
+  // Suit: hangs back out of reach and buffs everyone around it (aura applied in updateEnemies)
+  support(e, dt) {
+    if (e.stun > 0) return;
+    holdBand(e, dt, 0.5);
+  },
+  // Propagandist: keeps its distance and throws leaflets on a cooldown
+  ranged(e, dt) {
+    if (e.stun > 0) return;
+    const d = holdBand(e, dt, 0.45);
+    const S = e.type.shot;
+    if (!S) return;
+    e.fireCd -= dt;
+    if (e.fireCd <= 0 && d < S.range && !playerHidden()) {
+      e.fireCd = S.cooldown * rand(0.85, 1.15);
+      e.shotAnim = 0.3;
+      fireShot(e, S);
+    }
+  },
+  // Kettle segment: closes in on the player very slowly, always facing along the ring
+  kettle(e, dt) {
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (e.appear > 0) { e.appear -= dt; return; }
+    if (e.appear < 0) return;
+    if (d > e.type.hold.min) { e.x += dx / d * e.spd * dt; e.y += dy / d * e.spd * dt; }
+    e.ang = Math.atan2(dy, dx) + Math.PI / 2;
+  },
+  // Bystander: strolls between spots around the player, pauses, scatters from nearby fighting
+  stroll(e, dt) {
+    let fx = 0, fy = 0, scared = false;
+    forEachEnemyNear(e.x, e.y, 64, (h) => { fx += e.x - h.x; fy += e.y - h.y; scared = true; });
+    if (scared) {
+      e.fleeT = 0.8; e.goal = null;
+      const l = Math.hypot(fx, fy);
+      if (l > 0.01) { e.fleeX = fx / l; e.fleeY = fy / l; } else { e.fleeX = Math.cos(e.seed); e.fleeY = Math.sin(e.seed); }
+    }
+    if (e.fleeT > 0) {
+      e.fleeT -= dt; e.idle = false;
+      e.x += e.fleeX * e.spd * 1.8 * dt; e.y += e.fleeY * e.spd * 1.8 * dt;
+      e.facing = e.fleeX < 0 ? -1 : 1;
+      return;
+    }
+    if (e.goal) {
+      const dx = e.goal.x - e.x, dy = e.goal.y - e.y, d = Math.hypot(dx, dy);
+      e.idle = false;
+      if (d < 6) { e.goal = null; e.wanderT = rand(1.0, 3.5); }
+      else { e.x += dx / d * e.spd * dt; e.y += dy / d * e.spd * dt; e.facing = dx < 0 ? -1 : 1; }
+      return;
+    }
+    e.idle = true;
+    e.wanderT -= dt;
+    if (e.wanderT <= 0) {
+      const a = Math.random() * TAU, d = rand(CROWD.ring.min, Math.min(CROWD.ring.max, Math.min(W, H) * 0.42));
+      e.goal = { x: player.x + Math.cos(a) * d, y: player.y + Math.sin(a) * d };
+    }
+  },
+  // Nipster: strolls like a bystander until its act timer runs out, then acts: recruits a calm
+  // bystander in range, or lunges at the player if close enough. Either act reveals it. Once
+  // revealed it runs, hunts the player, and keeps recruiting any calm bystander it can reach.
+  nipster(e, dt) {
+    const A = e.type.act;
+    if (e.disguised) {
+      BEHAVIORS.stroll(e, dt);
+      e.actT -= dt;
+      if (e.actT > 0) return;
+      const b = nearestNeutral(e.x, e.y, A.convertRange, true);
+      if (b) { revealNipster(e); e.target = b; }
+      else if (Math.hypot(player.x - e.x, player.y - e.y) < A.revealRange) revealNipster(e);
+      else e.actT = rand(1.5, 3);
+      return;
+    }
+    if (e.stun > 0) return;
+    e.convertCd -= dt;
+    if (e.convertCd <= 0) {
+      if (!e.target || e.target.dead || e.target.faction !== 'neutral') e.target = nearestNeutral(e.x, e.y, A.convertRange, true);
+    } else e.target = null;
+    const t = e.target;
+    if (t) {
+      const dx = t.x - e.x, dy = t.y - e.y, d = Math.hypot(dx, dy) || 1;
+      if (d < A.reach) {
+        convertUnit(t, 'recruit', 'hostile');
+        addText(t.x, t.y - 26, 'RECRUITED', '#7fb4ff');
+        playSound('reveal', 0.6, 0.8);
+        e.convertCd = A.convertCd; e.target = null;
+      } else { e.x += dx / d * e.spd * dt; e.y += dy / d * e.spd * dt; e.facing = dx < 0 ? -1 : 1; }
+      return;
+    }
+    BEHAVIORS.chase(e, dt);
+  },
+  // allies: fight the nearest hostile in reach on their own, otherwise keep up with the player
+  ally(e, dt) {
+    if (e.stun > 0) return;
+    let t = e.target;
+    e.retargetT -= dt;
+    if (!t || t.dead || !t.hostile || e.retargetT <= 0) {
+      e.retargetT = 0.25;
+      const near = nearestEnemies(e.x, e.y, 1, 240);
+      t = near.length ? near[0] : null;
+      // never chase further than the player's neighbourhood
+      if (t && Math.hypot(t.x - player.x, t.y - player.y) > 420) t = null;
+      e.target = t;
+    }
+    let tx, ty, stopD;
+    if (t) { tx = t.x; ty = t.y; stopD = e.r + t.r - 2; }
+    else { tx = player.x + Math.cos(e.seed) * 42; ty = player.y + Math.sin(e.seed) * 42; stopD = 8; }
+    const dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy) || 1;
+    if (d > stopD) { const sp = Math.min(e.spd, d / dt); e.x += dx / d * sp * dt; e.y += dy / d * sp * dt; }
+    if (Math.abs(dx) > 2) e.facing = dx < 0 ? -1 : 1;
+    // contact fighting; Sound system haste speeds the ally's swings
+    const haste = auraHaste(e.x, e.y);
+    if (haste) e.hitCd -= dt * haste;
+    e.hurtCd -= dt;
+    let foe = null, fd = 1e9;
+    forEachEnemyNear(e.x, e.y, e.r + 3, (h) => { const dd = (h.x - e.x) * (h.x - e.x) + (h.y - e.y) * (h.y - e.y); if (dd < fd) { fd = dd; foe = h; } });
+    if (!foe) return;
+    if (e.hitCd <= 0) {
+      e.hitCd = e.type.hitCooldown || 0.8;
+      damageEnemy(foe, e.damage * allyPower(e));
+      const kx = foe.x - e.x, ky = foe.y - e.y, kd = Math.hypot(kx, ky) || 1, k = (e.type.knockback || 100) / (foe.mass || 1);
+      foe.kbx += kx / kd * k; foe.kby += ky / kd * k;
+      e.punch = 0.2;
+    }
+    if (e.hurtCd <= 0 && foe.damage > 0) { e.hurtCd = 0.8; damageAlly(e, foe.damage * foe.dmgMul); }
+  },
+  // a thing, not a person: stands where it was put
+  static(e, dt) {
+    if (e.appear > 0) e.appear -= dt;
+  },
+  // podium boss: anchored to its spot, faces the crowd, and runs the pattern data on its row:
+  // `spawn` waves while any amp stands, `shot` fans of slogans, `orders` for the wave, `aides`
+  podium(e, dt) {
+    const T = e.type;
+    if (e.appear > 0) { e.appear -= dt; return; }
+    const hx = e.homeX - e.x, hy = e.homeY - e.y, hd = Math.hypot(hx, hy);
+    if (hd > 0.5) { const m = Math.min(hd, 80 * dt); e.x += hx / hd * m; e.y += hy / hd * m; }
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    e.facing = dx < 0 ? -1 : 1;
+    if (T.amps) {
+      let live = 0;
+      for (let i = 0; i < e.amps.length; i++) if (!e.amps[i].dead) live++;
+      e.ampsAlive = live;
+      if (!live && !e.hoarse) { e.hoarse = true; showBanner('AMPLIFICATION DOWN', '#ffd23a'); addText(e.x, e.y - 62, 'HOARSE', '#9aa'); }
+    }
+    if (e.stun > 0) return;
+    const S = T.spawn;
+    if (S && !e.hoarse) {
+      e.spawnT -= dt;
+      if (e.spawnT <= 0) {
+        e.spawnT = S.every; e.speak = 0.7;
+        if (game.nHostile < S.max) {
+          // the crowd the speech draws gathers at a loudspeaker
+          _pool.length = 0;
+          for (let i = 0; i < e.amps.length; i++) if (!e.amps[i].dead) _pool.push(e.amps[i]);
+          const at = _pool.length ? _pool[(Math.random() * _pool.length) | 0] : e;
+          _pool.length = 0;
+          for (let k = 0; k < S.count; k++) {
+            const a = Math.random() * TAU, r = S.ring + rand(0, 30);
+            const m = spawnEnemy(pickType(S.types), at.x + Math.cos(a) * r, at.y + Math.sin(a) * r);
+            m.revealT = 0.5;
+          }
+        }
+      }
+    }
+    if (T.shot) {
+      e.fireCd -= dt;
+      const cd = e.hoarse && T.hoarse ? T.hoarse.shotCooldown : T.shot.cooldown;
+      if (e.fireCd <= 0 && d < T.shot.range && !playerHidden()) { e.fireCd = cd * rand(0.9, 1.1); e.shotAnim = 0.3; e.speak = 0.5; fireShot(e, T.shot); }
+    }
+    if (T.orders) {
+      e.orderTimer -= dt;
+      if (e.orderTimer <= 0) {
+        const O = T.orders[e.orderIdx % T.orders.length];
+        e.orderIdx++; e.orderTimer = O.after;
+        issueOrder(e, O);
+      }
+    }
+    if (T.aides) {
+      e.aideTimer -= dt;
+      if (e.aideTimer <= 0) {
+        e.aideTimer = T.aides.every;
+        let n = 0;
+        for (let i = 0; i < enemies.length; i++) if (!enemies[i].dead && enemies[i].owner === e && enemies[i].type.id === T.aides.type) n++;
+        if (n < T.aides.count) { spawnAide(e, n); e.gesture = 0.6; addText(e.x, e.y - 62, 'NEW AIDE', '#7fb4ff'); }
+      }
+    }
+  },
+  // under orders: dash to the assigned point, then carry on as before
+  order(e, dt) {
+    const dx = e.orderX - e.x, dy = e.orderY - e.y, d = Math.hypot(dx, dy);
+    e.orderT -= dt;
+    if (d < 6 || e.orderT <= 0) { e.orderT = 0; return; }
+    const sp = Math.min(e.orderSpd, d / dt);
+    e.x += dx / d * sp * dt; e.y += dy / d * sp * dt; e.facing = dx < 0 ? -1 : 1;
+  },
+  // the run is won: hostiles run for it and are gone once out of sight
+  rout(e, dt) {
+    if (e.type.anchored) return;
+    const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy) || 1;
+    const sp = Math.max(e.spd, 70) * 1.6;
+    e.x += dx / d * sp * dt; e.y += dy / d * sp * dt; e.facing = dx < 0 ? -1 : 1;
+    if (d > spawnRadius() * 1.15) e.dead = true;
+  },
+  // lost targeting (smoke): drifts in random directions
+  wander(e, dt) {
+    if (e.stun > 0) return;
+    e.wanderT -= dt;
+    if (e.wanderT <= 0) { e.wanderT = rand(0.4, 1.0); e.wanderA = Math.random() * TAU; }
+    e.x += Math.cos(e.wanderA) * e.spd * 0.6 * dt; e.y += Math.sin(e.wanderA) * e.spd * 0.6 * dt;
+    e.facing = Math.cos(e.wanderA) < 0 ? -1 : 1;
+  },
+};
+
+function playerHidden() { return game.tick - game.hiddenTick <= 1; }
+
+// ---------------------------------------------------------------------
+//  ENEMY SHOTS  (ranged enemies; `kind` selects the drawer)
+// ---------------------------------------------------------------------
+function fireShot(e, S) {
+  const dx = player.x - e.x, dy = player.y - e.y;
+  // blinded (paint) shooters spray wildly
+  const spread = e.blindT > 0 ? rand(-0.75, 0.75) : rand(-0.05, 0.05);
+  const base = Math.atan2(dy, dx) + spread, n = S.spread || 1;
+  for (let i = 0; i < n; i++) {
+    const a = base + (i - (n - 1) / 2) * (S.fan || 0.3);
+    enemyShots.push({
+      kind: S.kind, x: e.x, y: e.y - 10, vx: Math.cos(a) * S.speed, vy: Math.sin(a) * S.speed, r: S.radius,
+      damage: S.damage * e.dmgMul, debuff: S.debuff, t: 0, life: S.range / S.speed + 0.3, rot: a, spin: rand(-9, 9),
+    });
+  }
+}
+function updateEnemyShots(dt) {
+  let j = 0;
+  for (let i = 0; i < enemyShots.length; i++) {
+    const p = enemyShots[i];
+    p.t += dt;
+    if (p.t > p.life) continue;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt;
+    if (player.alive) {
+      const dx = player.x - p.x, dy = player.y - p.y, rr = p.r + player.r;
+      if (dx * dx + dy * dy < rr * rr) {
+        damagePlayer(p.damage, 'shot:' + p.kind);
+        if (p.debuff) applyDebuff(p.debuff);
+        for (let k = 0; k < 4 && particles.length < PARTICLE_MAX; k++) {
+          const a = Math.random() * TAU, sp = rand(30, 90);
+          particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, life: 0.35, color: '#e8ecf4', size: 3 });
+        }
+        continue;
+      }
+    }
+    enemyShots[j++] = p;
+  }
+  enemyShots.length = j;
+}
+function applyDebuff(id) {
+  const D = DEBUFFS[id];
+  if (!D) return;
+  const fresh = !(player.debuffs[id] > 0);
+  player.debuffs[id] = Math.max(player.debuffs[id] || 0, D.dur);
+  if (fresh) addText(player.x, player.y - 30, D.label, D.color);
+}
+
+// spatial hash for enemy separation and area queries
+const GRID_CELL = 48;
+const grid = new Map();
+function gridKey(cx, cy) { return (cx + 32768) * 65536 + (cy + 32768); }
+function buildGrid() {
+  grid.clear();
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i]; e.idx = i;
+    const k = gridKey(Math.floor(e.x / GRID_CELL), Math.floor(e.y / GRID_CELL));
+    let cell = grid.get(k);
+    if (!cell) { cell = []; grid.set(k, cell); }
+    cell.push(e);
+  }
+}
+// calls fn(e) for each live unit of `faction` whose circle overlaps circle (x,y,r)
+function forEachEnemyNear(x, y, r, fn) { forEachNear(x, y, r, 'hostile', fn); }
+function forEachNear(x, y, r, faction, fn) {
+  const pad = r + 16;
+  const c0x = Math.floor((x - pad) / GRID_CELL), c1x = Math.floor((x + pad) / GRID_CELL);
+  const c0y = Math.floor((y - pad) / GRID_CELL), c1y = Math.floor((y + pad) / GRID_CELL);
+  for (let cx = c0x; cx <= c1x; cx++) for (let cy = c0y; cy <= c1y; cy++) {
+    const cell = grid.get(gridKey(cx, cy));
+    if (!cell) continue;
+    for (let i = 0; i < cell.length; i++) {
+      const e = cell[i];
+      if (e.dead || e.faction !== faction) continue;
+      const dx = e.x - x, dy = e.y - y, rr = r + e.r;
+      if (dx * dx + dy * dy <= rr * rr) fn(e);
+    }
+  }
+}
+function separate(e) {
+  const cx = Math.floor(e.x / GRID_CELL), cy = Math.floor(e.y / GRID_CELL);
+  for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+    const cell = grid.get(gridKey(cx + ox, cy + oy));
+    if (!cell) continue;
+    for (let i = 0; i < cell.length; i++) {
+      const o = cell[i];
+      if (o === e || o.idx < e.idx || o.dead) continue;
+      const dx = o.x - e.x, dy = o.y - e.y;
+      const rr = e.r + o.r;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= rr * rr || d2 === 0) continue;
+      const d = Math.sqrt(d2), push = (rr - d) * 0.5;
+      const ux = dx / d, uy = dy / d;
+      const me = e.mass, mo = o.mass, tot = me + mo;
+      e.x -= ux * push * (2 * mo / tot); e.y -= uy * push * (2 * mo / tot);
+      o.x += ux * push * (2 * me / tot); o.y += uy * push * (2 * me / tot);
+    }
+  }
+}
+
+function stunEnemy(e, s) {
+  if (e.type.stunMul != null) s *= e.type.stunMul;
+  if (s > 0) e.stun = Math.max(e.stun, s);
+}
+function damageEnemy(e, dmg, silent) {
+  if (e.dead || !e.hostile) return;
+  if (e.hoarse && e.type.hoarse) dmg *= e.type.hoarse.dmgTaken;   // a speaker without his amps is exposed
+  e.hp -= dmg; e.flash = 0.12; game.dmgDealt += dmg;
+  // damage numbers: hits on one unit inside a short window merge into a single number (ticking
+  // damage into a slower one), so the screen shows totals rather than confetti
+  const win = silent ? 0.35 : 0.07;
+  e.dmgT = e.dmgAcc > 0 ? Math.min(e.dmgT, win) : win;
+  e.dmgAcc += dmg;
+  if (!silent) {
+    if (game.hitFx > 0 && particles.length < PARTICLE_MAX - 40) {
+      game.hitFx--;
+      burst(e.x, e.y - e.r * 0.8, dmg >= 25 ? 4 : 2, ['#fff3c4', '#ffffff', '#ffb347'], { sp0: 50, sp1: 150, life0: 0.15, life1: 0.3, size: 2.5, grav: 120 });
+    }
+    playSound('hit', Math.min(1, 0.5 + dmg / 40), rand(0.85, 1.15));
+    if (dmg >= 40) addShake(Math.min(3, dmg / 40));   // heavy hit
+  }
+  if (e.hp <= 0) killEnemy(e);
+}
+function flushDamageText(e) {
+  if (e.dmgAcc > 0) {
+    const v = Math.round(e.dmgAcc), big = v >= 40, mid = v >= 18;
+    addText(e.x + rand(-6, 6), e.y - e.r - 8, v, big ? '#ff9a3a' : mid ? '#ffe27a' : '#fff3c4', big ? 17 : mid ? 14 : 12, big ? 0.8 : 0.6);
+  }
+  e.dmgAcc = 0; e.dmgT = 0;
+}
+function damageAlly(e, dmg) {
+  if (e.dead || e.faction !== 'ally') return;
+  e.hp -= dmg; e.flash = 0.12;
+  if (e.hp <= 0) {
+    e.dead = true;
+    for (let i = 0; i < 4 && particles.length < PARTICLE_MAX; i++) {
+      const a = Math.random() * TAU, sp = rand(40, 120);
+      particles.push({ x: e.x, y: e.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, life: 0.4, color: i % 2 ? '#c8202a' : '#141418', size: 3 });
+    }
+  }
+}
+function killEnemy(e) {
+  e.dead = true;
+  flushDamageText(e);
+  if (!e.type.thing) game.kills++;
+  dropGem(e.x, e.y, e.xp);
+  if (e.type.boss) { bossDefeated(e); return; }
+  if (rollChest(e.type)) dropChest(e.x, e.y);
+  const big = e.type.elite || e.type.solid || e.r >= 13;
+  if (e.type.thing) { burst(e.x, e.y - 8, 10, ['#1d4fa3', '#26262e', '#7fb4ff'], { sp0: 40, sp1: 180, vy: -50, grav: 220 }); addShake(3); playSound('boom', 0.8, 0.9); return; }
+  burst(e.x, e.y - e.r * 0.5, big ? 10 : e.r > 8 ? 6 : 4, ['#2b62c4', '#2b62c4', '#2b62c4', '#e2b89a', '#ffffff'], { sp0: 40, sp1: big ? 200 : 150, vy: -40, grav: 180, life0: 0.3, life1: big ? 0.8 : 0.6 });
+  if (big) { addShake(2); playSound('killBig', 0.9, e.type.boss ? 0.7 : 1); }
+  else playSound('kill', 0.8, clamp(11 / e.r, 0.7, 1.6));
+}
+
+function updateEnemies(dt) {
+  buildGrid();
+  const R = spawnRadius();
+  const farR = R * 1.8;
+  // pass 1: status timers, then support auras (buffs must land before anyone moves)
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead) continue;
+    e.buff = null;
+    if (e.orderBuffT > 0) { e.orderBuffT -= dt; e.buff = e.orderBuff; }
+    if (e.orderFx > 0) e.orderFx -= dt;
+    if (e.speak > 0) e.speak -= dt;
+    if (e.gesture > 0) e.gesture -= dt;
+    if (e.slowT > 0) e.slowT -= dt;
+    if (e.blindT > 0) e.blindT -= dt;
+    if (e.lostT > 0) e.lostT -= dt;
+    if (e.shotAnim > 0) e.shotAnim -= dt;
+    if (e.punch > 0) e.punch -= dt;
+    if (e.revealT > 0) e.revealT -= dt;
+    if (e.dmgAcc > 0) { e.dmgT -= dt; if (e.dmgT <= 0) flushDamageText(e); }
+  }
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    const A = e.type.aura;
+    if (!A || e.dead || e.stun > 0) continue;
+    forEachEnemyNear(e.x, e.y, A.radius, (o) => { if (o !== e && !o.type.aura && !o.buff && !o.type.anchored) o.buff = A; });
+  }
+  // pass 2: move, collide, contact damage
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead) continue;
+    if (e.stun > 0) e.stun -= dt;
+    e.flash -= dt; e.hitCd -= dt; e.anim += dt;
+    if (e.expires) {
+      e.lifeT -= dt;
+      if (e.lifeT <= 0) { e.dead = true; continue; }
+      if (e.lifeT < 0.5) e.appear = Math.max(e.appear, 0.5 - e.lifeT) * -1;   // negative = leaving (sprite fades out)
+    }
+    e.spdMul = (e.slowT > 0 ? e.slowF : 1) * (e.buff ? e.buff.speed : 1);
+    e.dmgMul = e.buff ? e.buff.damage : 1;
+    e.spd = e.speed * e.spdMul;
+    let b = BEHAVIORS[e.type.behavior];
+    if (game.rout && e.hostile) b = BEHAVIORS.rout;
+    else if (e.orderT > 0) b = BEHAVIORS.order;
+    else if (e.lostT > 0 && !e.type.statusImmune) b = BEHAVIORS.wander;
+    else if (e.acquireT > 0) {
+      e.acquireT -= dt;
+      const ax = player.x - e.x, ay = player.y - e.y;
+      if (ax * ax + ay * ay < 140 * 140) e.acquireT = 0; else b = BEHAVIORS.wander;
+    }
+    if (b) b(e, dt);
+    // knockback
+    if (e.kbx || e.kby) {
+      e.x += e.kbx * dt; e.y += e.kby * dt;
+      const f = Math.exp(-dt * 9); e.kbx *= f; e.kby *= f;
+      if (Math.abs(e.kbx) < 1 && Math.abs(e.kby) < 1) { e.kbx = 0; e.kby = 0; }
+    }
+    separate(e);
+    // player contact
+    if (player.alive && e.hostile && !game.rout) {
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const rr = player.r + e.r;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < rr * rr) {
+        const d = Math.sqrt(d2) || 0.01;
+        if (e.type.solid) {
+          // blockades do not yield: the player is pushed out instead
+          player.x += dx / d * (rr - d); player.y += dy / d * (rr - d);
+        } else {
+          const push = (rr - d) * 0.6;
+          e.x -= dx / d * push; e.y -= dy / d * push;
+        }
+        if (e.hitCd <= 0 && e.damage > 0) { e.hitCd = e.type.hitCooldown || 0.8; damagePlayer(e.damage * e.dmgMul, e.type.id); }
+      }
+    }
+    // enemies that got left far behind rejoin from the edge (keeps density honest)
+    const ddx = e.x - player.x, ddy = e.y - player.y;
+    if (ddx * ddx + ddy * ddy > farR * farR) {
+      // a podium left behind re-forms nearer (its amps travel with it); routed units are gone
+      if (e.type.anchored) { if (e.type.boss && !e.dead) relocateBoss(e); continue; }
+      if (game.rout && e.hostile) { e.dead = true; continue; }
+      // blockades and crowd left behind simply go (the crowd director refills), allies catch up
+      if (e.type.despawnFar || e.faction === 'neutral') { e.dead = true; continue; }
+      if (e.faction === 'ally') { const a = Math.random() * TAU; e.x = player.x + Math.cos(a) * 50; e.y = player.y + Math.sin(a) * 50; continue; }
+      const g = e.group;
+      if (g) {
+        // the whole rank re-forms at a fresh edge point
+        if (g.rejoin !== game.tick && Math.hypot(g.x - player.x, g.y - player.y) > R * 1.4) {
+          g.rejoin = game.tick;
+          const a = Math.random() * TAU;
+          g.x = player.x + Math.cos(a) * R; g.y = player.y + Math.sin(a) * R;
+          g.hx = -Math.cos(a); g.hy = -Math.sin(a);
+        }
+        const lat = (e.slot - (g.n - 1) / 2) * g.spacing;
+        e.x = g.x - g.hy * lat; e.y = g.y + g.hx * lat;
+      } else {
+        const a = Math.random() * TAU;
+        e.x = player.x + Math.cos(a) * R; e.y = player.y + Math.sin(a) * R;
+      }
+    }
+  }
+  let j = 0, nh = 0, na = 0, nn = 0;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead) continue;
+    enemies[j++] = e;
+    if (e.faction === 'hostile') nh++; else if (e.faction === 'ally') na++; else nn++;
+  }
+  enemies.length = j;
+  game.nHostile = nh; game.nAlly = na; game.nNeutral = nn;
+}
+
+// ---------------------------------------------------------------------
+//  PLAYER
+// ---------------------------------------------------------------------
+function updatePlayer(dt, inp) {
+  if (!player.alive) return;
+  const mag = Math.hypot(inp.x, inp.y);
+  if (mag > 0.01) { player.facing = Math.atan2(inp.y, inp.x); player.moving = true; player.anim += dt * 9 * Math.min(1, mag); }
+  else player.moving = false;
+  let sm = player.mods.speed;
+  for (const id in player.debuffs) {
+    if (!(player.debuffs[id] > 0)) continue;
+    player.debuffs[id] -= dt;
+    const D = DEBUFFS[id];
+    if (D && D.speed) sm *= D.speed;
+  }
+  const sp = player.speed * sm;
+  player.x += inp.x * sp * dt; player.y += inp.y * sp * dt;
+  player.hurt = Math.max(0, player.hurt - dt);
+  const regen = player.regen + player.mods.regen;
+  if (regen > 0 && player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + regen * dt);
+  // damage taken shows as one red number per short window
+  if (game.hurtAcc > 0) { game.hurtT -= dt; if (game.hurtT <= 0) { addText(player.x + rand(-8, 8), player.y - 32, '-' + Math.round(game.hurtAcc), '#ff5a5a', game.hurtAcc >= 15 ? 16 : 13, 0.7); game.hurtAcc = 0; } }
+  if (game.pickChainT > 0) { game.pickChainT -= dt; if (game.pickChainT <= 0) game.pickChain = 0; }
+  // low on health: a heartbeat under the hurt vignette
+  if (player.hp < player.maxHp * 0.3) { game.lowHpT -= dt; if (game.lowHpT <= 0) { game.lowHpT = 0.9; playSound('heartbeat'); } }
+}
+function damagePlayer(dmg, src) {
+  if (!player.alive) return;
+  const d = Math.max(1, dmg - player.mods.armor);
+  if (src) { game.dmgLog[src] = (game.dmgLog[src] || 0) + d; game.lastHit = src; }
+  player.hp -= d; player.hurt = 0.25; game.hpMin = Math.min(game.hpMin, player.hp);
+  addShake(1.5 + Math.min(4.5, d * 0.25));   // heavier hits shake harder
+  if (game.hurtAcc <= 0) game.hurtT = 0.1;
+  game.hurtAcc += d;
+  playSound('hurt', Math.min(1, 0.6 + d / 25), rand(0.9, 1.1));
+  burst(player.x, player.y - 10, 3, ['#ff5a5a', '#141418'], { sp0: 40, sp1: 120, life0: 0.2, life1: 0.4, size: 2.5, grav: 150 });
+  if (player.hp <= 0) {
+    player.hp = 0; player.alive = false; game.ended = 'death'; game.endedAt = game.time; game.deathT = 0;
+    addShake(10);
+    playSound('death');
+    burst(player.x, player.y - 10, 30, ['#c0202a', '#141418', '#141418', '#e8cfae'], { sp0: 60, sp1: 240, vy: -60, grav: 240, life0: 0.5, life1: 1.3, size: 3.5 });
+    recordBest();
+  }
+}
+
+// ---------------------------------------------------------------------
+//  XP GEMS + LEVELS
+// ---------------------------------------------------------------------
+function dropGem(x, y, value) {
+  if (value <= 0) return;
+  if (gems.length >= 300) { gems[(Math.random() * gems.length) | 0].value += value; return; }
+  gems.push({ x: x + rand(-4, 4), y: y + rand(-4, 4), value, pull: false, dead: false });
+}
+function updateGems(dt) {
+  const pr = PLAYER_DEF.pickup * player.mods.pickup;
+  let j = 0;
+  for (let i = 0; i < gems.length; i++) {
+    const g = gems[i];
+    const dx = player.x - g.x, dy = player.y - g.y;
+    const d = Math.hypot(dx, dy);
+    if (g.pull || d < pr) {
+      g.pull = true;
+      const sp = 320 + Math.max(0, pr - d) * 5;
+      if (d > 1) { g.x += dx / d * Math.min(d, sp * dt); g.y += dy / d * Math.min(d, sp * dt); }
+      if (d < 12) {
+        gainXp(g.value);
+        // pickup sparkle and a rising chime the longer the chain goes
+        if (game.pickFx > 0) { game.pickFx--; burst(player.x, player.y - 8, 2, ['#4fd8ff', '#ffffff'], { sp0: 30, sp1: 90, vy: -50, life0: 0.2, life1: 0.35, size: 2 }); }
+        game.pickChain = Math.min(12, game.pickChain + 1); game.pickChainT = 0.5;
+        playSound('pickup', 0.7, 1 + game.pickChain * 0.04);
+        continue;
+      }
+    }
+    gems[j++] = g;
+  }
+  gems.length = j;
+}
+// ---------------------------------------------------------------------
+//  CHESTS + EVOLUTIONS
+// ---------------------------------------------------------------------
+function evolutionPossible(r) {
+  const w = ownedWeapon(r.weapon);
+  return !!w && w.level >= weaponMax(w.def) && hasPassive(r.passive);
+}
+function evolutionReady() { for (const r of EVOLUTIONS) if (evolutionPossible(r)) return r; return null; }
+// elites roll their `chest` chance; pity timers guarantee one when a drought drags on,
+// sooner when an evolution is sitting ready
+function rollChest(T) {
+  if (chests.length >= CHEST.max) return false;
+  const since = game.elapsed - game.lastChest;
+  if (since > CHEST.pityEvery) return true;
+  if (!T.chest) return false;
+  if (evolutionReady() && since > CHEST.readyPity) return true;
+  return since > CHEST.minGap && Math.random() < T.chest;
+}
+function dropChest(x, y) {
+  chests.push({ x, y, t: 0, pull: false });
+  game.lastChest = game.elapsed;
+  addText(x, y - 24, 'CHEST', '#ffd23a');
+}
+function updateChests(dt) {
+  const pr = PLAYER_DEF.pickup * player.mods.pickup;
+  let j = 0;
+  for (let i = 0; i < chests.length; i++) {
+    const c = chests[i];
+    c.t += dt;
+    const dx = player.x - c.x, dy = player.y - c.y, d = Math.hypot(dx, dy);
+    if (c.pull || d < pr) {
+      c.pull = true;
+      const sp = 240 + Math.max(0, pr - d) * 4;
+      if (d > 1) { c.x += dx / d * Math.min(d, sp * dt); c.y += dy / d * Math.min(d, sp * dt); }
+      if (d < CHEST.pickup) { openChest(c); continue; }
+    }
+    chests[j++] = c;
+  }
+  chests.length = j;
+}
+function openChest(c) {
+  game.chestsOpened++;
+  burst(c.x, c.y, 18, ['#ffd23a', '#ffd23a', '#ffffff'], { sp0: 40, sp1: 180, vy: -90, grav: 220, life0: 0.4, life1: 0.9, round: true });
+  playSound('chest');
+  const r = evolutionReady();
+  if (r) { evolveWeapon(r); return; }
+  // no evolution waiting: supplies (the most wanted upgrades by the weight table; one, or a
+  // bundle of three on a lucky crate) and a patch-up
+  const n = Math.random() < 0.25 ? 3 : 1;
+  let label = null;
+  for (let k = 0; k < n; k++) {
+    const opts = upgradePool();
+    if (!opts.length) break;
+    let best = opts[0], bw = -1;
+    for (const o of opts) { const w = aiChoiceWeight(o); if (w > bw) { bw = w; best = o; } }
+    applyUpgrade(best);
+    if (!label) label = best.name.toUpperCase() + (best.kind === 'weapon' || (best.kind === 'passive' && best.ref) ? ' ' + best.sub : '');
+  }
+  if (label) showBanner((n > 1 ? 'BIG SUPPLY DROP: ' : 'SUPPLIES: ') + label + (n > 1 ? ' +' + (n - 1) : ''), '#ffd23a');
+  player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.2);
+}
+// swaps the maxed base weapon for its evolved form, in the same slot
+function evolveWeapon(r) {
+  const i = player.weapons.findIndex((x) => x.def.id === r.weapon);
+  const def = WEAPONS.find((d) => d.id === r.into);
+  if (i < 0 || !def) return;
+  const w = { def, level: 1, cd: 0, stats: null };
+  w.stats = computeStats(w);
+  player.weapons[i] = w;
+  player.evolutions.push(def.name);
+  if (def.permanentAllies) {
+    player.allyPermanent = true;
+    for (const e of enemies) if (e.faction === 'ally') { e.expires = false; if (e.appear < 0) e.appear = 0; }
+  }
+  showBanner('EVOLVED: ' + def.name.toUpperCase(), def.color);
+  addShake(5);
+  playSound('evolve');
+  burst(player.x, player.y - 10, 30, [def.color, '#ffffff'], { sp0: 60, sp1: 240, vy: -40, grav: 100, life0: 0.5, life1: 1.1, size: 3.5, round: true });
+}
+
+function gainXp(v) {
+  player.xp += v;
+  let up = false;
+  while (player.xp >= player.xpNext) {
+    player.xp -= player.xpNext;
+    player.level++;
+    player.xpNext = xpToNext(player.level);
+    player.pendingLevels++;
+    up = true;
+  }
+  if (up) {
+    playSound('levelup');
+    burst(player.x, player.y - 6, 16, ['#4fd8ff', '#ffffff', '#4fd8ff'], { sp0: 60, sp1: 190, vy: -60, grav: 140, life0: 0.4, life1: 0.8, round: true });
+    addText(player.x, player.y - 42, 'LEVEL ' + player.level, '#4fd8ff', 15, 0.9);
+  }
+}
+
+// ---------------------------------------------------------------------
+//  UPGRADES  (generic pool built from the data tables)
+// ---------------------------------------------------------------------
+function upgradePool() {
+  const pool = [];
+  for (const w of player.weapons) {
+    const mx = weaponMax(w.def);
+    if (w.level < mx) {
+      const L = w.def.levels[w.level - 1] || {};
+      const r = EVOLUTIONS.find((x) => x.weapon === w.def.id);
+      const evoHint = r && w.level + 1 >= mx ? (hasPassive(r.passive) ? ' · evolves at a chest' : ' · evolves with ' + PASSIVES.find((p) => p.id === r.passive).name) : '';
+      // build momentum: a weapon whose evolution passive is held turns up more the closer it is to evolving
+      const momentum = r ? (hasPassive(r.passive) ? 1.5 + w.level * 0.35 : 1.3) : 1;
+      pool.push({ kind: 'weapon', ref: w, def: w.def, name: w.def.name, sub: 'Lv ' + (w.level + 1), desc: (L.desc || 'Improved') + evoHint, weight: (w.def.aiWeight || 5) * momentum });
+    }
+  }
+  if (player.weapons.length < WEAPON_SLOTS) {
+    for (const def of WEAPONS) {
+      if (def.evolved || player.weapons.some((w) => w.def === def)) continue;
+      if (EVOLUTIONS.some((r) => r.weapon === def.id && ownedWeapon(r.into))) continue;   // already evolved past it
+      pool.push({ kind: 'newWeapon', def, name: def.name, sub: 'New weapon', desc: def.desc, weight: (def.aiWeight || 5) * 4.0 });
+    }
+  }
+  if (player.passives.length < PASSIVE_SLOTS) {
+    for (const def of PASSIVES) {
+      const owned = player.passives.find((p) => p.def === def);
+      if (owned && owned.level >= (def.maxLevel || 5)) continue;
+      const r = EVOLUTIONS.find((x) => x.passive === def.id);
+      const evoHint = r && !owned ? ' · evolves ' + WEAPONS.find((w) => w.id === r.weapon).name : '';
+      pool.push({ kind: 'passive', def, ref: owned, name: def.name, sub: owned ? 'Lv ' + (owned.level + 1) : 'New passive', desc: def.desc + evoHint, weight: (def.aiWeight || 5) * (owned ? 1 : 2.5) });
+    }
+  }
+  if (pool.length === 0) for (const f of FILLER_UPGRADES) pool.push({ kind: 'filler', def: f, name: f.name, sub: 'Supply', desc: f.desc, weight: f.weight });
+  return pool;
+}
+function offerUpgrades(n) {
+  const pool = upgradePool();
+  const out = [];
+  while (out.length < n && pool.length) {
+    const pick = weightedPick(pool, (o) => o.weight);
+    out.push(pick); pool.splice(pool.indexOf(pick), 1);
+  }
+  return out;
+}
+function applyUpgrade(o) {
+  if (o.kind === 'weapon') o.ref.level = Math.min(weaponMax(o.ref.def), o.ref.level + 1);
+  else if (o.kind === 'newWeapon') addWeapon(o.def);
+  else if (o.kind === 'passive') {
+    if (o.ref) o.ref.level++; else player.passives.push({ def: o.def, level: 1 });
+    recomputeMods();
+  } else if (o.kind === 'filler') o.def.apply();
+  refreshStats();
+}
+function openLevelMenu() {
+  const opts = offerUpgrades(3);
+  player.pendingLevels--;
+  if (!opts.length) return;
+  game.menu = { options: opts, cursor: 0, t: 0, hold: 0, repeat: 0, rects: null };
+}
+function chooseMenu(i) {
+  const m = game.menu; if (!m || !m.options[i]) return;
+  applyUpgrade(m.options[i]);
+  game.menu = null;
+  playSound('select');
+}
+// autoplay's upgrade weight table: build breadth first, then depth
+function aiChoiceWeight(o) {
+  let w = o.weight || 1;
+  // breadth first (a new weapon is a whole new damage source), but every owned weapon is
+  // pushed to a useful level before the build spreads further
+  const nw = player.weapons.length;
+  if (o.kind === 'newWeapon') w *= nw < 3 ? 3 : 6.5;   // a new weapon is a whole new damage source: take it (outranks deepening an evolution path)
+  else if (o.kind === 'weapon') {
+    w *= o.ref.level < 2 ? 2.8 : o.ref.level < 3 ? 1.6 : 1 + o.ref.level * 0.1;
+    // weapons on an evolution path get pushed to max, hard once the paired passive is held
+    const r = EVOLUTIONS.find((x) => x.weapon === o.def.id);
+    if (r) w *= hasPassive(r.passive) ? 2.4 + o.ref.level * 0.4 : 1.35;
+  } else if (o.kind === 'passive') {
+    // breadth first: a new passive beats another level of one, and the pull grows with level
+    // so the passive slots fill once the weapon build is standing
+    w *= o.ref ? 1.2 : 2.0 + player.level * 0.25;
+    const r = EVOLUTIONS.find((x) => x.passive === o.def.id);
+    const bw = r && ownedWeapon(r.weapon);
+    if (bw && !o.ref) w *= 2.5 + bw.level * 0.3;   // the passive that completes an owned weapon's recipe
+  }
+  else if (o.kind === 'filler') w *= player.hp < player.maxHp * 0.5 ? 3 : 0.3;
+  // taking a beating: defensive rows (flagged in the data) come first
+  if (o.def && o.def.defensive && player.hp < player.maxHp * 0.4) w *= 1.5;
+  return w;
+}
+function updateMenu(dt, inp) {
+  const m = game.menu;
+  m.t += dt;
+  if (game.autoplay) {
+    if (m.t >= 0.35) {
+      let best = 0, bw = -1;
+      for (let i = 0; i < m.options.length; i++) { const w = aiChoiceWeight(m.options[i]); if (w > bw) { bw = w; best = i; } }
+      chooseMenu(best);
+    }
+    return;
+  }
+  const n = m.options.length;
+  m.repeat -= dt;
+  if (Math.abs(inp.y) > 0.5 && Math.abs(inp.y) >= Math.abs(inp.x)) {
+    if (m.repeat <= 0) { m.cursor = (m.cursor + (inp.y > 0 ? 1 : -1) + n) % n; m.repeat = 0.3; }
+  } else m.repeat = Math.min(m.repeat, 0);
+  if (inp.x > 0.5 && m.t > 0.4) { m.hold += dt; if (m.hold >= 0.45) chooseMenu(m.cursor); }
+  else m.hold = 0;
+  if (m.t > 20) chooseMenu(m.cursor);
+}
+
+// ---------------------------------------------------------------------
+//  AUTOPLAY POLICY  (scripted: kite away from clusters, grab XP, strike)
+// ---------------------------------------------------------------------
+const AI = { dirs: [], prev: { x: 1, y: 0 }, n: 24, lunge: 0, lastX: 0, lastY: 0, sampleT: 1, escape: { x: 1, y: 0 }, escapeT: 0 };
+for (let i = 0; i < AI.n; i++) AI.dirs.push({ x: Math.cos(i / AI.n * TAU), y: Math.sin(i / AI.n * TAU) });
+const aiScores = new Float32Array(AI.n);
+function autoplayInput() {
+  const px = player.x, py = player.y, R = 360, n = AI.n, dirs = AI.dirs;
+  for (let i = 0; i < n; i++) aiScores[i] = 0;
+  let nearest = null, nd = 1e9, danger = 0, prio = null, pd = 1e9, pp = 0, cx = 0, cy = 0, cw = 0;
+  for (let k = 0; k < enemies.length; k++) {
+    const e = enemies[k];
+    if (!e.hostile || game.rout) continue;
+    const dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy);
+    if (d < nd) { nd = d; nearest = e; }
+    // priority targets (shooters first, then support): highest priority wins, nearest breaks ties
+    const P = e.type.priority || 0;
+    if (P && d < 320 && (P > pp || (P === pp && d < pd))) { pp = P; pd = d; prio = e; }
+    if (d < 140) danger += (1 - d / 140) * (e.type.threat || 1);
+    // threat-weighted centre of the crowd in kiting range: "the nearest cluster" as one vector
+    if (d < R && !e.type.anchored) { const w = (1 - d / R) * (e.type.threat || 1); cx += dx * w; cy += dy * w; cw += w; }
+  }
+  // shots already in the air count as danger too
+  for (let k = 0; k < enemyShots.length; k++) { const p = enemyShots[k]; const d = Math.hypot(p.x - px, p.y - py); if (d < 120) danger += 0.4 * (1 - d / 120); }
+  // boss phase: go for the amplification first, then the podium, whenever the street allows it
+  const B = game.boss;
+  if (B && !B.dead && !game.rout && danger < 1.8) {
+    let bt = B, bd = Math.hypot(B.x - px, B.y - py);
+    if (B.amps) for (let k = 0; k < B.amps.length; k++) {
+      const a = B.amps[k];
+      if (a.dead) continue;
+      const d = Math.hypot(a.x - px, a.y - py);
+      if (d < bd + 40) { bd = d; bt = a; }
+    }
+    nearest = bt; nd = bd;
+  } else if (prio && danger < 2.0) { nearest = prio; nd = pd; }
+  // the melee weapon closest to firing decides the engagement distance
+  let melee = null;
+  for (const w of player.weapons) if (w.def.family === 'melee_arc' && (!melee || w.cd < melee.cd)) melee = w;
+  const reach = melee && nearest ? melee.stats.range + nearest.r - 6 : 60;
+  // strike lunge: when the swing is (almost) ready and something is nearly in reach,
+  // turn into it for a few frames so the arc faces the pursuers (hit-and-run)
+  if (AI.lunge > 0) {
+    AI.lunge -= DT;
+    if (nearest && melee && nd < reach + 90 && melee.cd <= 0.12) return { x: (nearest.x - px) / nd, y: (nearest.y - py) / nd };
+    AI.lunge = 0;
+  }
+  if (nearest && melee && melee.cd <= 0.06 && nd < reach + 45 && danger < 3.5) {
+    AI.lunge = 0.3;
+    return { x: (nearest.x - px) / nd, y: (nearest.y - py) / nd };
+  }
+  const lowHp = player.hp < player.maxHp * 0.35;
+  const fleeing = danger > 2.2 || (lowHp && danger > 0.5);
+  // kiting: every hostile pushes away from itself, hard when fleeing, mildly otherwise so
+  // range keeping never backs into a second group
+  const rep = fleeing ? 1 : 0.4, rr = fleeing ? R : 220;
+  for (let k = 0; k < enemies.length; k++) {
+    const e = enemies[k];
+    if (!e.hostile || (!fleeing && e === nearest)) continue;
+    const dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy);
+    if (d > rr) continue;
+    const ux = dx / (d || 1), uy = dy / (d || 1);
+    const f = 1 - d / rr;
+    const w = rep * f * f * (e.type.threat || 1) * (d < 70 ? 2.5 : 1);
+    for (let i = 0; i < n; i++) aiScores[i] -= w * (dirs[i].x * ux + dirs[i].y * uy);
+  }
+  if (fleeing && cw > 0) {
+    // and away from the crowd's centre of mass, which is where the cluster is heading
+    const cl = Math.hypot(cx, cy) || 1;
+    for (let i = 0; i < n; i++) aiScores[i] -= 1.2 * (dirs[i].x * cx / cl + dirs[i].y * cy / cl);
+  }
+  if (!fleeing && nearest) {
+    // range keeping: hold the nearest enemy just outside reach while cooling down, close in when ready
+    const targetD = melee ? (melee.cd > 0.25 ? reach + 25 : reach - 12) : 140;
+    const approach = clamp((nd - targetD) / 50, -1, 1) * 0.9;
+    const ux = (nearest.x - px) / (nd || 1), uy = (nearest.y - py) / (nd || 1);
+    for (let i = 0; i < n; i++) aiScores[i] += approach * (dirs[i].x * ux + dirs[i].y * uy);
+  }
+  // dodge incoming shots: sidestepping scores up, moving along the shot's line (either way) scores down
+  let dodging = false;
+  for (let k = 0; k < enemyShots.length; k++) {
+    const p = enemyShots[k];
+    const dx = p.x - px, dy = p.y - py, d = Math.hypot(dx, dy);
+    if (d > 160 || dx * p.vx + dy * p.vy >= 0) continue;
+    const sp = Math.hypot(p.vx, p.vy) || 1, vx = p.vx / sp, vy = p.vy / sp;
+    // how close the shot's line passes to us: only shots that would actually hit matter
+    const miss = Math.abs(dx * vy - dy * vx);
+    if (miss > 40) continue;
+    dodging = true;
+    const w = 1.4 * (1 - d / 160);
+    for (let i = 0; i < n; i++) aiScores[i] += w * (0.5 - Math.abs(dirs[i].x * vx + dirs[i].y * vy));
+  }
+  // never push into blockades: slide along them instead (podiums are what we walk up to)
+  for (let k = 0; k < enemies.length; k++) {
+    const e = enemies[k];
+    if (!e.type.solid || e.type.anchored) continue;
+    const dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy);
+    if (d > 60) continue;
+    const ux = dx / (d || 1), uy = dy / (d || 1), w = 1.6 * (1 - d / 60);
+    for (let i = 0; i < n; i++) { const dot = dirs[i].x * ux + dirs[i].y * uy; if (dot > 0) aiScores[i] -= w * dot; }
+  }
+  // xp pull: steer toward the value-weighted mass of nearby gems (clusters beat single gems)
+  let g = null, gd = 1e9, gx = 0, gy = 0, gw = 0;
+  for (let k = 0; k < gems.length; k++) {
+    const gm = gems[k];
+    const dx = gm.x - px, dy = gm.y - py, d = Math.hypot(dx, dy);
+    if (d < gd) { gd = d; g = gm; }
+    if (d > 340 || d < 1) continue;
+    const w = gm.value * (1 - d / 340);
+    gx += dx / d * w; gy += dy / d * w; gw += w;
+  }
+  if (gw > 0) {
+    const gl = Math.hypot(gx, gy) || 1;
+    const w = Math.min(1.3, ((fleeing ? 0.35 : 0.5) + 0.06 * gw));
+    for (let i = 0; i < n; i++) aiScores[i] += w * (dirs[i].x * gx / gl + dirs[i].y * gy / gl);
+  }
+  // chests: always worth a detour, urgently when an evolution is waiting on one
+  let c = null, cd = 1e9;
+  for (let k = 0; k < chests.length; k++) { const ch = chests[k]; const d = Math.hypot(ch.x - px, ch.y - py); if (d < cd) { cd = d; c = ch; } }
+  if (c && cd > 1) {
+    const w = (evolutionReady() ? 1.7 : 1.0) * (fleeing ? 0.5 : 1) * (lowHp ? 1.6 : 1);   // a chest also patches us up
+    const ux = (c.x - px) / cd, uy = (c.y - py) / cd;
+    for (let i = 0; i < n; i++) aiScores[i] += w * (dirs[i].x * ux + dirs[i].y * uy);
+  }
+  // pinned check, sampled once a second: boxed in by a blockade or the wave, commit to an
+  // escape heading (away from the crowd's centre) for a moment instead of dithering
+  AI.sampleT -= DT;
+  if (AI.sampleT <= 0) {
+    AI.sampleT = 1;
+    const moved = Math.hypot(px - AI.lastX, py - AI.lastY);
+    AI.lastX = px; AI.lastY = py;
+    if (moved < 18 && (fleeing || danger > 1.2)) {
+      const a = cw > 0 ? Math.atan2(-cy, -cx) + rand(-0.9, 0.9) : Math.random() * TAU;
+      AI.escape = { x: Math.cos(a), y: Math.sin(a) }; AI.escapeT = 0.9;
+    }
+  }
+  if (AI.escapeT > 0) { AI.escapeT -= DT; for (let i = 0; i < n; i++) aiScores[i] += 1.5 * (dirs[i].x * AI.escape.x + dirs[i].y * AI.escape.y); }
+  // momentum
+  for (let i = 0; i < n; i++) aiScores[i] += 0.08 * (dirs[i].x * AI.prev.x + dirs[i].y * AI.prev.y);
+  let bi = 0;
+  for (let i = 1; i < n; i++) if (aiScores[i] > aiScores[bi]) bi = i;
+  if (!nearest && !g && !c) return { x: 0, y: 0 };
+  // in range-keeping mode, stand still when already at the right distance
+  if (!fleeing && !dodging && AI.escapeT <= 0 && nearest && Math.abs(aiScores[bi]) < 0.12 && !g && !c) return { x: 0, y: 0 };
+  AI.prev = dirs[bi];
+  return { x: dirs[bi].x, y: dirs[bi].y };
+}
+
+// ---------------------------------------------------------------------
+//  PARTICLES / TEXT
+// ---------------------------------------------------------------------
+// floating text (damage numbers, callouts): bigger ones pop in and hang around longer
+function addText(x, y, str, color, size, life) {
+  if (texts.length >= TEXT_MAX) texts.shift();
+  texts.push({ x, y, str: String(str), color, t: 0, life: life || 0.6, size: size || 12, vx: rand(-8, 8), vy: -(28 + (size || 12) * 1.2) });
+}
+// a spray of squares (or dots) from a point; `o` tunes speed, life, size, drift and gravity
+function burst(x, y, n, colors, o) {
+  o = o || {};
+  const s0 = o.sp0 == null ? 40 : o.sp0, s1 = o.sp1 == null ? 140 : o.sp1, l0 = o.life0 == null ? 0.3 : o.life0, l1 = o.life1 == null ? 0.6 : o.life1;
+  for (let i = 0; i < n && particles.length < PARTICLE_MAX; i++) {
+    const a = Math.random() * TAU, sp = rand(s0, s1);
+    particles.push({ x, y, vx: Math.cos(a) * sp + (o.vx || 0), vy: Math.sin(a) * sp + (o.vy || 0), t: 0, life: rand(l0, l1),
+      color: colors[i % colors.length], size: o.size == null ? rand(2, 4) : o.size, grav: o.grav || 0, round: !!o.round });
+  }
+}
+function addShake(v) { game.shake = Math.min(SHAKE.max, game.shake + v); }
+function updateParticles(dt) {
+  let j = 0;
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i]; p.t += dt;
+    if (p.t >= p.life) continue;
+    if (p.grav) p.vy += p.grav * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92;
+    particles[j++] = p;
+  }
+  particles.length = j;
+  j = 0;
+  for (let i = 0; i < texts.length; i++) {
+    const t = texts[i]; t.t += dt;
+    if (t.t >= t.life) continue;
+    t.x += t.vx * dt; t.y += t.vy * dt; t.vy *= 0.97;
+    texts[j++] = t;
+  }
+  texts.length = j;
+}
+
+// ---------------------------------------------------------------------
+//  SIMULATION STEP
+// ---------------------------------------------------------------------
+function step(dt) {
+  game.time += dt; game.tick++;
+  if (game.mode === 'title') return;
+  if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * SHAKE.decay);
+  game.hitFx = 6; game.pickFx = 3;   // per-step particle budgets for the two busiest fx
+  // the demo behind the title screen just runs again when it ends
+  if (game.attract && game.ended && game.time - game.endedAt > 4) { startRun(true); game.attract = true; return; }
+  const inp = game.autoplay ? (game.menu ? { x: 0, y: 0 } : autoplayInput()) : manualInput();
+  if (game.banner) { game.banner.t += dt; if (game.banner.t > 2.6) game.banner = null; }
+  if (!game.banner && game.bannerQ.length) game.banner = game.bannerQ.shift();
+  if (game.menu) { updateMenu(dt, inp); return; }
+  if (!player.alive) { game.deathT += dt; updateParticles(dt); return; }
+  game.elapsed += dt;
+  updatePlayer(dt, inp);
+  updateWeapons(dt);
+  updateSpawner(dt);
+  updateStage(dt);
+  updateCrowd(dt);
+  updateEnemies(dt);
+  updateEffects(dt);
+  updateProjectiles(dt);
+  updateEnemyShots(dt);
+  updateGems(dt);
+  updateChests(dt);
+  updateParticles(dt);
+  if (game.stageFx > 0) game.stageFx -= dt;
+  if (player.pendingLevels > 0 && !game.menu) { if (game.ended) player.pendingLevels = 0; else openLevelMenu(); }
+}
+
+// ---------------------------------------------------------------------
+//  RENDERING
+// ---------------------------------------------------------------------
+function drawBackground() {
+  const P = stageDef().palette;
+  ctx.fillStyle = P.ground;
+  ctx.fillRect(0, 0, W, H);
+  const cell = 160;
+  const x0 = Math.floor(cam.x / cell) - 1, x1 = Math.floor((cam.x + W) / cell) + 1;
+  const y0 = Math.floor(cam.y / cell) - 1, y1 = Math.floor((cam.y + H) / cell) + 1;
+  for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+    const h = hash2(cx, cy);
+    const sx = cx * cell - cam.x, sy = cy * cell - cam.y;
+    if (h < 0.18) { ctx.fillStyle = P.block; ctx.fillRect(sx + 12, sy + 12, cell - 24, cell - 24); }
+    else if (h < 0.26) { ctx.fillStyle = P.block2; ctx.fillRect(sx + 30, sy + 30, cell - 60, cell - 60); }
+    else if (h < 0.30) {
+      // painted slogan / tag on the ground
+      ctx.fillStyle = h < 0.28 ? P.tag : P.tag2;
+      ctx.fillRect(sx + 40, sy + 70, 80, 10);
+    }
+  }
+  // street grid
+  ctx.strokeStyle = P.grid;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const g = 80;
+  for (let x = -((cam.x % g) + g) % g; x < W; x += g) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let y = -((cam.y % g) + g) % g; y < H; y += g) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+}
+
+function drawGems() {
+  ctx.fillStyle = '#4fd8ff';
+  for (let i = 0; i < gems.length; i++) {
+    const g = gems[i];
+    const x = g.x - cam.x, y = g.y - cam.y;
+    if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+    const s = g.value > 3 ? 6 : 4;
+    ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.7, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * 0.7, y); ctx.closePath(); ctx.fill();
+  }
+}
+
+function drawChests() {
+  for (let i = 0; i < chests.length; i++) {
+    const c = chests[i];
+    const x = c.x - cam.x, y = c.y - cam.y;
+    if (x < -30 || y < -40 || x > W + 30 || y > H + 30) continue;
+    const bob = Math.sin(c.t * 4 + i) * 2, glow = 0.35 + 0.25 * Math.sin(c.t * 6);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(x, y + 8, 12, 4, 0, 0, TAU); ctx.fill();
+    ctx.globalAlpha = glow; ctx.fillStyle = '#ffd23a';
+    ctx.beginPath(); ctx.arc(x, y - 4 + bob, 22, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    // a wooden crate with a red star stencil
+    ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 12, y - 10 + bob, 24, 18);
+    ctx.fillStyle = '#a56a32'; ctx.fillRect(x - 12, y - 10 + bob, 24, 6);
+    ctx.fillStyle = '#4a2a10'; ctx.fillRect(x - 12, y - 4 + bob, 24, 1.5); ctx.fillRect(x - 1, y - 10 + bob, 2, 18);
+    ctx.fillStyle = '#c8202a';
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? 2.2 : 5; ctx.lineTo(x + Math.cos(a) * rr, y + 1 + bob + Math.sin(a) * rr); }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd23a'; ctx.fillRect(x - 3, y - 12 + bob, 6, 4);
+  }
+}
+
+function hpBar(e, x, y) {
+  if (e.hp >= e.maxHp) return;
+  const w = Math.max(14, e.r * 2);
+  ctx.fillStyle = '#000'; ctx.fillRect(x - w / 2, y, w, 3);
+  ctx.fillStyle = '#d83838'; ctx.fillRect(x - w / 2, y, w * clamp(e.hp / e.maxHp, 0, 1), 3);
+}
+
+// civilian palettes; a unit's `variant` picks one, and a disguised Nipster uses exactly
+// the same drawer, so nothing on screen gives it away
+const CIVIL = [
+  { top: '#6b8e5a', legs: '#4a4a55', hair: '#3a2418', extra: 'bag' },
+  { top: '#c9b78a', legs: '#2f3a52', hair: '#1a1a1a', extra: 'phone' },
+  { top: '#8a5a7a', legs: '#5a5a60', hair: '#b5843a', extra: 'none' },
+  { top: '#557a9a', legs: '#3a3a40', hair: '#6b4a2b', extra: 'bag' },
+];
+const ENEMY_SPRITES = {
+  bystander(e, x, y) {
+    const V = CIVIL[e.variant % CIVIL.length];
+    const moving = e.goal || e.fleeT > 0 || e.hostile;
+    const bob = moving ? Math.sin(e.anim * 9) * 1.3 : 0;
+    const fx = e.facing, fl = e.flash > 0;
+    ctx.fillStyle = '#2a2a2e';
+    ctx.fillRect(x - 8, y + 6 + bob * 0.5, 6, 5); ctx.fillRect(x + 2, y + 6 - bob * 0.5, 6, 5);
+    ctx.fillStyle = V.legs; ctx.fillRect(x - 7, y - 1, 14, 8);
+    ctx.fillStyle = fl ? '#ffffff' : V.top; ctx.fillRect(x - 9, y - 12 + bob, 18, 12);
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a';
+    ctx.beginPath(); ctx.arc(x, y - 18 + bob, 6.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = V.hair;
+    ctx.beginPath(); ctx.arc(x, y - 20 + bob, 6.5, Math.PI, TAU); ctx.fill();
+    if (V.extra === 'bag') { ctx.fillStyle = '#d9c9a0'; ctx.fillRect(x - fx * 14 - 3, y - 4 + bob, 7, 9); }
+    else if (V.extra === 'phone') { ctx.fillStyle = '#9fe8ff'; ctx.fillRect(x + fx * 7 - 1.5, y - 8 + bob, 3, 5); }
+  },
+  // hidden: identical to a bystander. Revealed: armband, party cap and a raised flag.
+  nipster(e, x, y) {
+    ENEMY_SPRITES.bystander(e, x, y);
+    if (e.disguised) return;
+    const bob = Math.sin(e.anim * 12) * 1.3, fx = e.facing;
+    ctx.fillStyle = '#1d4fa3';
+    ctx.fillRect(x + fx * 6 - 2, y - 9 + bob, 5, 4);
+    ctx.fillRect(x - 7, y - 26 + bob, 14, 4); ctx.fillRect(x + (fx > 0 ? 2 : -10), y - 23 + bob, 8, 2);
+    const px = x - fx * 11, py = y - 30 + bob;
+    ctx.strokeStyle = '#d9d4c7'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x - fx * 8, y - 6 + bob); ctx.lineTo(px, py); ctx.stroke();
+    ctx.fillStyle = '#1d4fa3';
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - fx * 12, py + 3); ctx.lineTo(px, py + 8); ctx.closePath(); ctx.fill();
+    hpBar(e, x, y - 34 + bob);
+  },
+  // a recruited bystander: same civilian, now with the blue armband and scarf
+  recruit(e, x, y) {
+    ENEMY_SPRITES.bystander(e, x, y);
+    const bob = Math.sin(e.anim * 9) * 1.3, fx = e.facing;
+    ctx.fillStyle = '#1d4fa3';
+    ctx.fillRect(x + fx * 6 - 2, y - 9 + bob, 5, 4); ctx.fillRect(x - 7, y - 13 + bob, 14, 3);
+    hpBar(e, x, y - 30 + bob);
+  },
+  // Solidarity bloc comrade: black bloc like the player, red bandana, fades in when called
+  comrade(e, x, y) {
+    const bob = Math.sin(e.anim * 11) * 1.5, fx = e.facing, fl = e.flash > 0;
+    const born = clamp((game.time - e.born) / 0.35, 0, 1);
+    const ap = e.appear < 0 ? clamp(1 + e.appear / 0.5, 0, 1) : born;
+    ctx.globalAlpha = 0.25 + 0.75 * ap;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x, y + 11, 9, 3.5, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0a0a0c';
+    ctx.fillRect(x - 8, y + 6 + bob * 0.5, 6, 5); ctx.fillRect(x + 2, y + 6 - bob * 0.5, 6, 5);
+    ctx.fillStyle = '#1a1a20'; ctx.fillRect(x - 7, y - 1, 14, 8);
+    ctx.fillStyle = fl ? '#ffffff' : '#141418'; ctx.fillRect(x - 9, y - 13 + bob, 18, 13);
+    ctx.fillStyle = fl ? '#ffffff' : '#121216';
+    ctx.beginPath(); ctx.arc(x, y - 19 + bob, 7.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#e8cfae'; ctx.fillRect(x - 5 + fx, y - 21 + bob, 10, 3);
+    ctx.fillStyle = '#c0202a'; ctx.fillRect(x - 7, y - 17 + bob, 14, 4);
+    if (e.punch > 0) { ctx.fillStyle = '#e8cfae'; ctx.beginPath(); ctx.arc(x + fx * 14, y - 8 + bob, 3.5, 0, TAU); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    hpBar(e, x, y - 31 + bob);
+  },
+  goon(e, x, y) {
+    const bob = Math.sin(e.anim * 12) * 1.5;
+    const fx = e.facing;
+    const fl = e.flash > 0;
+    // boots
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(x - 8, y + 6 + bob * 0.5, 6, 6); ctx.fillRect(x + 2, y + 6 - bob * 0.5, 6, 6);
+    ctx.fillStyle = '#c8202a';
+    ctx.fillRect(x - 7, y + 7 + bob * 0.5, 4, 1); ctx.fillRect(x + 3, y + 7 - bob * 0.5, 4, 1);
+    // jeans
+    ctx.fillStyle = '#2f3a52';
+    ctx.fillRect(x - 8, y - 1, 16, 8);
+    // bomber jacket (faction blue)
+    ctx.fillStyle = fl ? '#ffffff' : '#1d4fa3';
+    ctx.fillRect(x - 10, y - 12 + bob, 20, 13);
+    ctx.fillStyle = fl ? '#ffffff' : '#e08a2a';
+    ctx.fillRect(x - 10, y - 1 + bob, 20, 2);
+    // head (shaved)
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a';
+    ctx.beginPath(); ctx.arc(x, y - 18 + bob, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#3a2418';
+    ctx.fillRect(x + fx * 2 - 2, y - 19 + bob, 4, 2);
+    hpBar(e, x, y - 30 + bob);
+  },
+  torch(e, x, y) {
+    const bob = Math.sin(e.anim * 7) * 1.2;
+    const fx = e.facing;
+    const fl = e.flash > 0;
+    // boots
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(x - 8, y + 8 + bob * 0.5, 6, 6); ctx.fillRect(x + 2, y + 8 - bob * 0.5, 6, 6);
+    // dark trousers
+    ctx.fillStyle = '#1e2130';
+    ctx.fillRect(x - 8, y - 1, 16, 10);
+    // long blue coat
+    ctx.fillStyle = fl ? '#ffffff' : '#173f8a';
+    ctx.fillRect(x - 11, y - 15 + bob, 22, 17);
+    ctx.fillStyle = fl ? '#ffffff' : '#0f2a5e';
+    ctx.fillRect(x - 1, y - 15 + bob, 2, 17);
+    // head + dark cap
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a';
+    ctx.beginPath(); ctx.arc(x, y - 21 + bob, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#15151c';
+    ctx.fillRect(x - 8, y - 27 + bob, 16, 5); ctx.fillRect(x - 8 + (fx > 0 ? 6 : -2), y - 23 + bob, 10, 2);
+    // torch: raised arm on the facing side
+    const tx = x + fx * 13, ty = y - 30 + bob;
+    ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x + fx * 9, y - 8 + bob); ctx.lineTo(tx, ty + 4); ctx.stroke();
+    const fl1 = 5 + 2 * Math.sin(game.time * 21 + e.seed), fl2 = 3 + 1.5 * Math.sin(game.time * 27 + e.seed * 2);
+    ctx.fillStyle = 'rgba(255,140,40,0.25)';
+    ctx.beginPath(); ctx.arc(tx, ty - 2, 13, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff7a1a';
+    ctx.beginPath(); ctx.moveTo(tx - 5, ty + 4); ctx.lineTo(tx + fx * 1.5, ty - fl1 - 4); ctx.lineTo(tx + 5, ty + 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd35a';
+    ctx.beginPath(); ctx.moveTo(tx - 2.5, ty + 4); ctx.lineTo(tx, ty - fl2 - 1); ctx.lineTo(tx + 2.5, ty + 4); ctx.closePath(); ctx.fill();
+    hpBar(e, x, y - 34 + bob);
+  },
+  troll(e, x, y) {
+    const bob = Math.sin(e.anim * 18) * 1.2;
+    const fx = e.facing;
+    const fl = e.flash > 0;
+    // tiny hunched body, blue hoodie
+    ctx.fillStyle = fl ? '#ffffff' : '#2a5db8';
+    ctx.beginPath(); ctx.ellipse(x, y - 2 + bob, 6, 7, 0, 0, TAU); ctx.fill();
+    // feet
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(x - 5, y + 4 + bob * 0.4, 4, 3); ctx.fillRect(x + 1, y + 4 - bob * 0.4, 4, 3);
+    // head, pale, cap
+    ctx.fillStyle = fl ? '#ffffff' : '#e8c9ad';
+    ctx.beginPath(); ctx.arc(x, y - 10 + bob, 4.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#c8202a';
+    ctx.fillRect(x - 5, y - 14 + bob, 10, 3); ctx.fillRect(x + (fx > 0 ? 2 : -7), y - 12 + bob, 5, 1.5);
+    // phone glow in front
+    ctx.fillStyle = '#9fe8ff';
+    ctx.fillRect(x + fx * 5 - 1.5, y - 5 + bob, 3, 4);
+    hpBar(e, x, y - 20 + bob);
+  },
+  suit(e, x, y) {
+    const bob = Math.sin(e.anim * 8) * 1;
+    const fx = e.facing;
+    const fl = e.flash > 0;
+    const A = e.type.aura;
+    if (A) {
+      ctx.strokeStyle = 'rgba(70,130,255,0.22)'; ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 8]); ctx.lineDashOffset = -game.time * 20;
+      ctx.beginPath(); ctx.arc(x, y, A.radius, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // polished shoes
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(x - 8, y + 8 + bob * 0.5, 7, 4); ctx.fillRect(x + 1, y + 8 - bob * 0.5, 7, 4);
+    // blue suit trousers + jacket
+    ctx.fillStyle = fl ? '#ffffff' : '#1a3f86';
+    ctx.fillRect(x - 8, y - 2, 16, 11);
+    ctx.fillRect(x - 12, y - 16 + bob, 24, 16);
+    // shirt + tie
+    ctx.fillStyle = fl ? '#ffffff' : '#f0f0f4';
+    ctx.beginPath(); ctx.moveTo(x - 4, y - 16 + bob); ctx.lineTo(x + 4, y - 16 + bob); ctx.lineTo(x, y - 6 + bob); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#c8202a';
+    ctx.fillRect(x - 1, y - 14 + bob, 2, 9);
+    // briefcase on the trailing side
+    ctx.fillStyle = '#3a2412';
+    ctx.fillRect(x - fx * 16 - 4, y - 2 + bob, 9, 7);
+    // head, neat hair, glasses
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a';
+    ctx.beginPath(); ctx.arc(x, y - 22 + bob, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#4a3320';
+    ctx.beginPath(); ctx.arc(x, y - 24 + bob, 7, Math.PI, TAU); ctx.fill();
+    ctx.fillStyle = '#e2b89a'; ctx.fillRect(x - 6, y - 24 + bob, 12, 3);
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1;
+    ctx.strokeRect(x - 6 + fx, y - 23.5 + bob, 4, 3); ctx.strokeRect(x + 1 + fx, y - 23.5 + bob, 4, 3);
+    hpBar(e, x, y - 34 + bob);
+  },
+  prop(e, x, y) {
+    const bob = Math.sin(e.anim * 9) * 1.2;
+    const fx = e.facing;
+    const fl = e.flash > 0;
+    // shoes
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(x - 8, y + 6 + bob * 0.5, 6, 5); ctx.fillRect(x + 2, y + 6 - bob * 0.5, 6, 5);
+    // chinos
+    ctx.fillStyle = '#7a6a50';
+    ctx.fillRect(x - 8, y - 2, 16, 9);
+    // blue windbreaker
+    ctx.fillStyle = fl ? '#ffffff' : '#2a63c9';
+    ctx.fillRect(x - 10, y - 13 + bob, 20, 13);
+    ctx.fillStyle = fl ? '#ffffff' : '#183c80';
+    ctx.fillRect(x - 10, y - 13 + bob, 20, 3);
+    // head with cap
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a';
+    ctx.beginPath(); ctx.arc(x, y - 19 + bob, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#183c80';
+    ctx.fillRect(x - 7, y - 26 + bob, 14, 4); ctx.fillRect(x + (fx > 0 ? 2 : -10), y - 23 + bob, 8, 2);
+    // phone on a stick, pointed at the player; flashes when it fires
+    const sx = x + fx * 14, sy = y - 30 + bob;
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x + fx * 8, y - 6 + bob); ctx.lineTo(sx, sy); ctx.stroke();
+    ctx.fillStyle = '#111'; ctx.fillRect(sx - 3, sy - 6, 6, 10);
+    ctx.fillStyle = e.shotAnim > 0 ? '#ffffff' : '#9fe8ff'; ctx.fillRect(sx - 2, sy - 5, 4, 8);
+    if (e.shotAnim > 0) {
+      ctx.globalAlpha = e.shotAnim / 0.3; ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(sx, sy, 4 + (0.3 - e.shotAnim) * 30, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    hpBar(e, x, y - 34 + bob);
+  },
+  // Der Redner's loudspeaker: a black cabinet with blue cones, thumping while he is on
+  amp(e, x, y) {
+    const fl = e.flash > 0;
+    const ap = e.appear > 0 ? clamp(1 - e.appear / 1.0, 0, 1) : 1;
+    ctx.save(); ctx.translate(0, -(1 - ap) * 60); ctx.globalAlpha = 0.2 + 0.8 * ap;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, y + 10, 13, 5, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = fl ? '#ffffff' : '#141418'; ctx.fillRect(x - 11, y - 22, 22, 32);
+    ctx.fillStyle = fl ? '#ffffff' : '#26262e'; ctx.fillRect(x - 9, y - 20, 18, 28);
+    const live = e.owner && !e.owner.dead && !e.owner.hoarse;
+    const thump = live ? 1 + 0.14 * Math.max(0, Math.sin(game.time * 12)) : 1;
+    ctx.fillStyle = '#1d4fa3'; ctx.beginPath(); ctx.arc(x, y - 12, 6 * thump, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y + 1, 4.5 * thump, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#7fb4ff'; ctx.beginPath(); ctx.arc(x, y - 12, 2, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#c8ccd6'; ctx.fillRect(x - 6, y - 26, 12, 3);
+    if (live) {
+      ctx.strokeStyle = '#7fb4ff'; ctx.lineWidth = 2;
+      for (let i = 0; i < 2; i++) {
+        const q = (game.time * 1.4 + i / 2) % 1;
+        ctx.globalAlpha = (0.2 + 0.8 * ap) * 0.6 * (1 - q);
+        ctx.beginPath(); ctx.arc(x, y - 6, 14 + q * 26, 0, TAU); ctx.stroke();
+      }
+    }
+    ctx.restore();
+    hpBar(e, x, y - 32);
+  },
+  // Der Redner: a demagogue at a lectern, red in the face, fist pumping, slogans in a fan
+  redner(e, x, y) {
+    const fl = e.flash > 0, fx = e.facing;
+    const ap = e.appear > 0 ? clamp(1 - e.appear / 1.0, 0, 1) : 1;
+    ctx.save(); ctx.translate(0, -(1 - ap) * 80); ctx.globalAlpha = 0.2 + 0.8 * ap;
+    drawPodiumBase(x, y, 64);
+    const by = y - 6;
+    ctx.fillStyle = fl ? '#ffffff' : '#16367a'; ctx.fillRect(x - 9, by - 4, 18, 12);
+    ctx.fillStyle = '#0d0d10'; ctx.fillRect(x - 10, by + 7, 8, 4); ctx.fillRect(x + 2, by + 7, 8, 4);
+    ctx.fillStyle = fl ? '#ffffff' : '#1a3f86'; ctx.fillRect(x - 15, by - 24, 30, 22);
+    ctx.fillStyle = fl ? '#ffffff' : '#f0f0f4';
+    ctx.beginPath(); ctx.moveTo(x - 5, by - 24); ctx.lineTo(x + 5, by - 24); ctx.lineTo(x, by - 10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#c8202a'; ctx.fillRect(x - 1.5, by - 22, 3, 11);
+    // raised fist on the facing side, pumping while he speaks
+    const pump = e.speak > 0 ? Math.sin(game.time * 26) * 3 : Math.sin(game.time * 3);
+    ctx.strokeStyle = fl ? '#ffffff' : '#1a3f86'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + fx * 12, by - 20); ctx.lineTo(x + fx * 22, by - 36 + pump); ctx.stroke();
+    ctx.fillStyle = '#e2a58a'; ctx.beginPath(); ctx.arc(x + fx * 23, by - 39 + pump, 5, 0, TAU); ctx.fill();
+    // head: bald, flushed, mouth wide open
+    ctx.fillStyle = fl ? '#ffffff' : (e.hoarse ? '#e2b89a' : '#e8907a');
+    ctx.beginPath(); ctx.arc(x, by - 33, 10, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#3a2418'; ctx.fillRect(x - 10, by - 36, 3, 6); ctx.fillRect(x + 7, by - 36, 3, 6);
+    ctx.fillStyle = '#2a1010';
+    const mouth = e.hoarse ? 1.5 : 3 + 2.5 * Math.abs(Math.sin(game.time * 18));
+    ctx.beginPath(); ctx.ellipse(x + fx * 3, by - 29, 3.5, mouth, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#1a1010'; ctx.fillRect(x - 5 + fx * 2, by - 36, 2.5, 2); ctx.fillRect(x + 2 + fx * 2, by - 36, 2.5, 2);
+    ctx.strokeStyle = '#3a2418'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x - 6, by - 40); ctx.lineTo(x - 1, by - 38); ctx.moveTo(x + 6, by - 40); ctx.lineTo(x + 1, by - 38); ctx.stroke();
+    drawLectern(x + fx * 4, y + 4, fl);
+    if (!e.hoarse) {
+      // speech rings, amplified
+      ctx.strokeStyle = '#7fb4ff'; ctx.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        const q = (game.time * 1.6 + i / 3) % 1;
+        ctx.globalAlpha = (0.2 + 0.8 * ap) * 0.7 * (1 - q);
+        const a0 = fx > 0 ? -0.7 : Math.PI - 0.7;
+        ctx.beginPath(); ctx.arc(x + fx * 8, by - 30, 8 + q * 30, a0, a0 + 1.4); ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = '#9aa'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('…', x + fx * 15, by - 36);
+      ctx.fillStyle = '#9fe8ff'; ctx.beginPath(); ctx.arc(x - fx * 9, by - 40 + (game.time * 8 % 4), 1.8, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  },
+  // Die Funktionärin: blazer, bun and glasses at a conference table under the party flag;
+  // she never raises her voice, she points
+  funk(e, x, y) {
+    const fl = e.flash > 0, fx = e.facing;
+    const ap = e.appear > 0 ? clamp(1 - e.appear / 1.0, 0, 1) : 1;
+    ctx.save(); ctx.translate(0, -(1 - ap) * 80); ctx.globalAlpha = 0.2 + 0.8 * ap;
+    drawPodiumBase(x, y, 74);
+    const px = x - fx * 28;
+    ctx.fillStyle = '#d9d4c7'; ctx.fillRect(px - 1, y - 60, 2, 64);
+    const wave = Math.sin(game.time * 5) * 2;
+    ctx.fillStyle = '#1d4fa3';
+    ctx.beginPath(); ctx.moveTo(px, y - 60); ctx.lineTo(px + fx * 22, y - 57 + wave); ctx.lineTo(px + fx * 22, y - 41 + wave); ctx.lineTo(px, y - 44); ctx.closePath(); ctx.fill();
+    const by = y - 6;
+    ctx.fillStyle = '#2a2a30'; ctx.fillRect(x - 6, by - 2, 12, 10);
+    ctx.fillStyle = '#0d0d10'; ctx.fillRect(x - 9, by + 7, 7, 4); ctx.fillRect(x + 2, by + 7, 7, 4);
+    ctx.fillStyle = fl ? '#ffffff' : '#1a3f86'; ctx.fillRect(x - 11, by - 8, 22, 10); ctx.fillRect(x - 13, by - 26, 26, 20);
+    ctx.fillStyle = fl ? '#ffffff' : '#f0f0f4';
+    ctx.beginPath(); ctx.moveTo(x - 4, by - 26); ctx.lineTo(x + 4, by - 26); ctx.lineTo(x, by - 16); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#c8202a'; ctx.beginPath(); ctx.arc(x - fx * 8, by - 22, 2.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a'; ctx.beginPath(); ctx.arc(x, by - 35, 9, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#3a2418'; ctx.beginPath(); ctx.arc(x, by - 38, 9, Math.PI, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x - fx * 8, by - 40, 4.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = fl ? '#ffffff' : '#e2b89a'; ctx.fillRect(x - 8, by - 38, 16, 3);
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(x - 7 + fx, by - 37.5, 5, 4); ctx.strokeRect(x + 1 + fx, by - 37.5, 5, 4);
+    ctx.fillStyle = '#7a3a3a'; ctx.fillRect(x - 2 + fx * 2, by - 30, 5, 1.5);
+    ctx.fillStyle = '#222'; ctx.fillRect(x + fx * 6 - 5, by - 18, 10, 8);
+    ctx.fillStyle = e.gesture > 0 ? '#9fe8ff' : '#5a8ad0'; ctx.fillRect(x + fx * 6 - 4, by - 17, 8, 6);
+    if (e.gesture > 0) {
+      ctx.strokeStyle = fl ? '#ffffff' : '#1a3f86'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x + fx * 11, by - 22); ctx.lineTo(x + fx * 26, by - 27); ctx.stroke();
+      ctx.fillStyle = '#e2b89a'; ctx.beginPath(); ctx.arc(x + fx * 27, by - 27, 4, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = fl ? '#ffffff' : '#4a3a2a'; ctx.fillRect(x - 21, y - 12, 42, 14);
+    ctx.fillStyle = '#1d4fa3'; ctx.fillRect(x - 21, y - 8, 42, 10);
+    ctx.fillStyle = '#e8ecf4'; ctx.fillRect(x - 15, y - 4, 30, 1.5);
+    ctx.fillStyle = '#c9c9d0'; ctx.fillRect(x - fx * 12 - 5, y - 20, 10, 8);
+    ctx.fillStyle = '#9fe8ff'; ctx.fillRect(x - fx * 12 - 4, y - 19, 8, 6);
+    ctx.fillStyle = '#f4f0e6'; ctx.fillRect(x + fx * 8 - 5, y - 15, 10, 3); ctx.fillRect(x + fx * 8 - 5, y - 18, 10, 2);
+    ctx.restore();
+  },
+  // Kettle segment: a steel crowd barrier draped in party blue, laid along the ring
+  barrier(e, x, y) {
+    const fl = e.flash > 0;
+    const ap = e.appear > 0 ? clamp(1 - e.appear / 0.5, 0, 1) : e.appear < 0 ? clamp(1 + e.appear / 0.5, 0, 1) : 1;
+    ctx.save();
+    ctx.translate(x, y - (1 - ap) * 60);
+    ctx.globalAlpha = 0.35 + 0.65 * ap;
+    ctx.rotate(e.ang);
+    // ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(-20, -4, 40, 8);
+    // feet
+    ctx.fillStyle = '#5c6270';
+    ctx.fillRect(-19, -6, 5, 12); ctx.fillRect(14, -6, 5, 12);
+    // upright frame drawn as if seen slightly from above: posts and three bars
+    ctx.fillStyle = fl ? '#ffffff' : '#9aa1ae';
+    ctx.fillRect(-18, -14, 3, 16); ctx.fillRect(15, -14, 3, 16);
+    ctx.fillRect(-18, -14, 36, 3); ctx.fillRect(-18, -8, 36, 2); ctx.fillRect(-18, -3, 36, 2);
+    // blue banner tied on the front
+    ctx.fillStyle = fl ? '#ffffff' : '#1d4fa3';
+    ctx.fillRect(-14, -12, 28, 8);
+    ctx.fillStyle = '#e8ecf4';
+    ctx.fillRect(-14, -9, 28, 1.5);
+    ctx.restore();
+    hpBar(e, x, y - 22);
+  },
+};
+
+// the platform a podium boss stands on, skirted in party blue
+function drawPodiumBase(x, y, w) {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, y + 14, w * 0.7, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#3a3a44'; ctx.fillRect(x - w / 2, y + 2, w, 12);
+  ctx.fillStyle = '#4c4c58'; ctx.fillRect(x - w / 2, y + 2, w, 4);
+  ctx.fillStyle = '#1d4fa3'; ctx.fillRect(x - w / 2 + 2, y + 7, w - 4, 5);
+}
+function drawLectern(x, y, fl) {
+  ctx.fillStyle = fl ? '#ffffff' : '#5a3a1e'; ctx.fillRect(x - 11, y - 14, 22, 20);
+  ctx.fillStyle = fl ? '#ffffff' : '#7a5230'; ctx.fillRect(x - 12, y - 17, 24, 4);
+  ctx.fillStyle = '#1d4fa3'; ctx.fillRect(x - 8, y - 10, 16, 12);
+  ctx.fillStyle = '#e8ecf4'; ctx.fillRect(x - 6, y - 5, 12, 2);
+  ctx.strokeStyle = '#222'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + 6, y - 17); ctx.lineTo(x + 9, y - 27); ctx.stroke();
+  ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(x + 9.5, y - 29, 3, 0, TAU); ctx.fill();
+}
+// red scarf and a little red flag overhead: this one is on our side
+function drawAllyMark(e, x, y) {
+  const bob = Math.sin(e.anim * 10) * 1.3;
+  if (e.look !== 'comrade') { ctx.fillStyle = '#c0202a'; ctx.fillRect(x - 7, y - 14 + bob, 14, 3); }
+  const yy = y - e.r * 2 - 18 + Math.sin(game.time * 6 + e.seed) * 1.5;
+  ctx.fillStyle = '#c8202a';
+  ctx.fillRect(x - 1, yy - 7, 2, 9);
+  ctx.beginPath(); ctx.moveTo(x + 1, yy - 7); ctx.lineTo(x + 8, yy - 5); ctx.lineTo(x + 1, yy - 2); ctx.closePath(); ctx.fill();
+}
+function drawEnemies() {
+  const list = enemies;
+  // depth sort by y for readable overlaps
+  const vis = [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    const x = e.x - cam.x, y = e.y - cam.y;
+    if (x < -40 || y < -50 || x > W + 40 || y > H + 40) continue;
+    vis.push(e);
+  }
+  vis.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < vis.length; i++) {
+    const e = vis[i];
+    const S = ENEMY_SPRITES[e.look];
+    const x = e.x - cam.x, y = e.y - cam.y;
+    if (S) S(e, x, y);
+    if (e.faction === 'ally') drawAllyMark(e, x, y);
+    if (e.revealT > 0) {
+      // the moment a unit changes sides: a ring bursts out of it
+      const q = 1 - e.revealT / 0.6;
+      ctx.globalAlpha = 1 - q; ctx.lineWidth = 3;
+      ctx.strokeStyle = e.hostile ? '#7fb4ff' : '#ff6a6a';
+      ctx.beginPath(); ctx.arc(x, y - 10, 8 + q * 40, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (e.orderFx > 0) {
+      // just took a directive: a blue double chevron drops onto it
+      const q = 1 - e.orderFx / 0.8, yy = y - e.r * 2 - 30 + q * 14;
+      ctx.globalAlpha = 1 - q; ctx.fillStyle = '#7fb4ff';
+      ctx.beginPath(); ctx.moveTo(x - 5, yy); ctx.lineTo(x, yy + 5); ctx.lineTo(x + 5, yy); ctx.lineTo(x, yy + 2); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - 5, yy + 6); ctx.lineTo(x, yy + 11); ctx.lineTo(x + 5, yy + 6); ctx.lineTo(x, yy + 8); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (e.buff) {
+      // rallied by a Suit: small blue chevron overhead
+      ctx.fillStyle = '#5a9bff';
+      const yy = y - e.r * 2 - 14 + Math.sin(game.time * 6 + e.seed) * 1.5;
+      ctx.beginPath(); ctx.moveTo(x - 4, yy + 3); ctx.lineTo(x, yy - 2); ctx.lineTo(x + 4, yy + 3); ctx.lineTo(x, yy + 1); ctx.closePath(); ctx.fill();
+    }
+  }
+}
+
+const PROJECTILE_SPRITES = {
+  brick(p, x, y) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot);
+    ctx.fillStyle = '#b5502e'; ctx.fillRect(-7, -4, 14, 8);
+    ctx.fillStyle = '#8c3a20'; ctx.fillRect(-7, 2, 14, 2); ctx.fillRect(-1, -4, 2, 8);
+    ctx.restore();
+  },
+  molotov(p, x, y) {
+    // ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x, y, 6, 3, 0, 0, TAU); ctx.fill();
+    const yy = y - p.h;
+    ctx.save(); ctx.translate(x, yy); ctx.rotate(p.rot);
+    ctx.fillStyle = '#5aa06a'; ctx.fillRect(-4, -7, 8, 14);
+    ctx.fillStyle = '#3d7a4b'; ctx.fillRect(-2, -10, 4, 4);
+    ctx.fillStyle = '#ffd35a'; ctx.beginPath(); ctx.arc(0, -12, 3 + Math.sin(game.time * 30) * 1, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff7a1a'; ctx.beginPath(); ctx.arc(1, -14, 2, 0, TAU); ctx.fill();
+    ctx.restore();
+  },
+  paintbomb(p, x, y) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x, y, 6, 3, 0, 0, TAU); ctx.fill();
+    const yy = y - p.h;
+    ctx.fillStyle = '#e04ea8';
+    ctx.beginPath(); ctx.arc(x, yy, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff9ad8';
+    ctx.beginPath(); ctx.arc(x - 2, yy - 2, 2.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#7a1e50';
+    ctx.fillRect(x - 1.5, yy - 10, 3, 4);
+  },
+  smokecan(p, x, y) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.ellipse(x, y, 6, 3, 0, 0, TAU); ctx.fill();
+    const yy = y - p.h;
+    ctx.save(); ctx.translate(x, yy); ctx.rotate(p.rot);
+    ctx.fillStyle = '#6f7580'; ctx.fillRect(-4, -8, 8, 16);
+    ctx.fillStyle = '#c8202a'; ctx.fillRect(-4, -2, 8, 3);
+    ctx.fillStyle = '#c8ccd6'; ctx.fillRect(-2, -10, 4, 2);
+    ctx.restore();
+    ctx.globalAlpha = 0.5; ctx.fillStyle = '#aab0bd';
+    ctx.beginPath(); ctx.arc(x + Math.sin(game.time * 9) * 3, yy - 14, 4, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+  },
+  chain(p, x, y) {
+    // links from the player's hand to the head
+    const px = player.x - cam.x, py = player.y - cam.y;
+    const dx = x - px, dy = y - py, d = Math.hypot(dx, dy) || 1;
+    const nlinks = Math.min(40, Math.floor(d / 9));
+    ctx.strokeStyle = '#8e93a2'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+    ctx.fillStyle = '#cfd3dd';
+    for (let i = 1; i <= nlinks; i++) {
+      const f = i / (nlinks + 1);
+      ctx.beginPath(); ctx.arc(px + dx * f, py + dy * f, 2.2, 0, TAU); ctx.fill();
+    }
+    // heavy end: a padlock-shaped head
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot);
+    ctx.fillStyle = '#b8bcc8'; ctx.fillRect(-6, -5, 12, 10);
+    ctx.strokeStyle = '#e4e7ee'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, -6, 4, Math.PI, TAU); ctx.stroke();
+    ctx.restore();
+  },
+};
+const SHOT_SPRITES = {
+  // Der Redner's slogans: speech bubbles thrown at the crowd
+  slogan(p, x, y) {
+    const bx = p.vx < 0 ? 1 : -1;
+    ctx.fillStyle = '#f4f4f8';
+    ctx.beginPath(); ctx.ellipse(x, y, 11, 7.5, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + bx * 4, y + 5); ctx.lineTo(x + bx * 10, y + 11); ctx.lineTo(x + bx * 1, y + 6.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#1d4fa3'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('!!!', x, y + 0.5);
+  },
+  leaflet(p, x, y) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot);
+    ctx.fillStyle = '#f4f4f8'; ctx.fillRect(-6, -4, 12, 8);
+    ctx.fillStyle = '#1d4fa3'; ctx.fillRect(-6, -4, 12, 2);
+    ctx.fillStyle = '#9aa'; ctx.fillRect(-4, 0, 8, 1); ctx.fillRect(-4, 2, 6, 1);
+    ctx.restore();
+  },
+};
+function drawEnemyShots() {
+  for (let i = 0; i < enemyShots.length; i++) {
+    const p = enemyShots[i];
+    const x = p.x - cam.x, y = p.y - cam.y;
+    if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+    const S = SHOT_SPRITES[p.kind];
+    if (S) S(p, x, y);
+  }
+}
+function drawProjectiles() {
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    if (p.delay > 0) continue;
+    const x = p.x - cam.x, y = p.y - cam.y;
+    if (x < -60 || y < -120 || x > W + 60 || y > H + 60) continue;
+    const S = PROJECTILE_SPRITES[p.kind];
+    if (S) S(p, x, y);
+  }
+}
+
+// the masked figure at (x, y) in the current transform; shared by the world, the title
+// screen (scaled up) and the death pose (keeled over)
+function drawPlayerSprite(x, y, fx, bob, showBat) {
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(x, y + 13, 11, 4, 0, 0, TAU); ctx.fill();
+  // legs
+  ctx.fillStyle = '#1a1a20';
+  ctx.fillRect(x - 7, y + 2, 6, 10 + bob * 0.5); ctx.fillRect(x + 1, y + 2, 6, 10 - bob * 0.5);
+  // shoes
+  ctx.fillStyle = '#0a0a0c';
+  ctx.fillRect(x - 8, y + 10 + bob * 0.5, 7, 3); ctx.fillRect(x + 1, y + 10 - bob * 0.5, 7, 3);
+  // hoodie body
+  ctx.fillStyle = '#141418';
+  ctx.beginPath();
+  ctx.moveTo(x - 11, y + 4); ctx.lineTo(x - 11, y - 9); ctx.quadraticCurveTo(x - 11, y - 14, x - 6, y - 14);
+  ctx.lineTo(x + 6, y - 14); ctx.quadraticCurveTo(x + 11, y - 14, x + 11, y - 9); ctx.lineTo(x + 11, y + 4); ctx.closePath(); ctx.fill();
+  // hoodie pocket line
+  ctx.strokeStyle = '#26262e'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.stroke();
+  // head with hood + balaclava
+  ctx.fillStyle = '#121216';
+  ctx.beginPath(); ctx.arc(x, y - 20, 9, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#0c0c10';
+  ctx.beginPath(); ctx.arc(x, y - 22, 9.5, Math.PI, TAU); ctx.fill();
+  // eye slit
+  ctx.fillStyle = '#e8cfae';
+  ctx.fillRect(x - 6 + fx, y - 22, 12, 3);
+  ctx.fillStyle = '#1a1010';
+  ctx.fillRect(x - 3 + fx * 1.5, y - 22, 2, 2); ctx.fillRect(x + 2 + fx * 1.5, y - 22, 2, 2);
+  // red scarf
+  ctx.fillStyle = '#c0202a';
+  ctx.fillRect(x - 8, y - 13, 16, 4);
+  ctx.fillRect(x - fx * 9, y - 12, 4, 8);
+  // idle bat in hand
+  if (showBat) {
+    ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + fx * 9, y - 2); ctx.lineTo(x + fx * 16, y - 16); ctx.stroke();
+  }
+}
+function drawPlayer() {
+  const x = player.x - cam.x, y = player.y - cam.y;
+  const fx = Math.cos(player.facing) >= 0 ? 1 : -1;
+  if (!player.alive) {
+    // knocked down: keels over and fades under the game-over screen
+    const f = clamp(1 - game.deathT / 1.6, 0, 1);
+    if (f <= 0) return;
+    ctx.save(); ctx.globalAlpha = f; ctx.translate(x, y);
+    ctx.rotate(fx * Math.PI / 2 * clamp(game.deathT / 0.35, 0, 1));
+    drawPlayerSprite(0, 0, fx, 0, false);
+    ctx.restore();
+    return;
+  }
+  const bob = player.moving ? Math.sin(player.anim) * 2 : 0;
+  ctx.save();
+  if (player.hurt > 0 && Math.floor(player.hurt * 30) % 2 === 0) ctx.globalAlpha = 0.6;
+  drawPlayerSprite(x, y, fx, bob, !effects.some((ef) => ef.type === 'swing' && ef.applied));
+  ctx.restore();
+}
+
+function drawWeaponAuras() {
+  for (let i = 0; i < player.weapons.length; i++) {
+    const w = player.weapons[i];
+    const F = FAMILIES[w.def.family];
+    if (F && F.draw) F.draw(w, w.stats);
+  }
+}
+function drawEffects() { for (let i = 0; i < effects.length; i++) { const T = EFFECT_TYPES[effects[i].type]; if (T && T.draw) T.draw(effects[i]); } }
+function drawZones() { for (let i = 0; i < effects.length; i++) { const ef = effects[i]; const T = EFFECT_TYPES[ef.type]; if (T && T.ground && T.draw) T.draw(ef); } }
+function drawOverEffects() { for (let i = 0; i < effects.length; i++) { const ef = effects[i]; const T = EFFECT_TYPES[ef.type]; if (T && !T.ground && T.draw) T.draw(ef); } }
+function drawParticles() {
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const f = p.t / p.life, sz = p.size * (1 - 0.5 * f);
+    ctx.globalAlpha = 1 - f;
+    ctx.fillStyle = p.color;
+    if (p.round) { ctx.beginPath(); ctx.arc(p.x - cam.x, p.y - cam.y, sz / 2, 0, TAU); ctx.fill(); }
+    else ctx.fillRect(p.x - cam.x - sz / 2, p.y - cam.y - sz / 2, sz, sz);
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  let curFont = 0;
+  for (let i = 0; i < texts.length; i++) {
+    const t = texts[i];
+    // pop in: a third larger for the first tenth of a second
+    const pop = t.t < 0.1 ? 1 + 0.35 * (1 - t.t / 0.1) : 1;
+    const fs = Math.round(t.size * pop);
+    if (fs !== curFont) { curFont = fs; ctx.font = 'bold ' + fs + 'px system-ui, sans-serif'; }
+    ctx.globalAlpha = t.t > t.life * 0.6 ? 1 - (t.t - t.life * 0.6) / (t.life * 0.4) : 1;
+    const x = t.x - cam.x, y = t.y - cam.y;
+    if (t.size >= 14) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillText(t.str, x + 1, y + 1); }
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.str, x, y);
+  }
+  ctx.globalAlpha = 1;
+}
+// red edges when hurt or low on health (gradient cached per canvas size)
+let vignette = null, vigW = 0, vigH = 0;
+function drawVignette(alpha) {
+  if (!vignette || vigW !== W || vigH !== H) {
+    vignette = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) * 0.58);
+    vignette.addColorStop(0, 'rgba(200,20,30,0)'); vignette.addColorStop(1, 'rgba(200,20,30,1)');
+    vigW = W; vigH = H;
+  }
+  ctx.globalAlpha = alpha; ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+}
+// sets a bold font of `size` px, shrunk until `str` fits in maxW
+function fitFont(str, maxW, size, weight) {
+  ctx.font = (weight || 'bold') + ' ' + size + 'px system-ui, sans-serif';
+  const tw = ctx.measureText(str).width;
+  if (tw > maxW) { size = Math.max(9, size * maxW / tw); ctx.font = (weight || 'bold') + ' ' + size + 'px system-ui, sans-serif'; }
+  return size;
+}
+
+function fmtTime(s) { s = Math.floor(s); const m = Math.floor(s / 60); return m + ':' + String(s % 60).padStart(2, '0'); }
+
+function drawHUD() {
+  const top = SAFE_TOP;
+  let va = player.alive && player.hurt > 0 ? player.hurt / 0.25 * 0.5 : 0;
+  if (player.alive && player.hp < player.maxHp * 0.3) va = Math.max(va, 0.16 + 0.12 * Math.sin(game.time * 5));
+  if (va > 0) drawVignette(va);
+  // XP / level bar
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, top, W, 7);
+  ctx.fillStyle = '#4fd8ff'; ctx.fillRect(0, top, W * clamp(player.xp / player.xpNext, 0, 1), 7);
+  // HP bar
+  const bx = 12, by = top + 16, bw = Math.min(180, W * 0.34), bh = 14;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+  ctx.fillStyle = '#4a1418'; ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = player.hurt > 0 ? '#ff6a6a' : '#d83838'; ctx.fillRect(bx, by, bw * clamp(player.hp / player.maxHp, 0, 1), bh);
+  ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff'; ctx.fillText('HP ' + Math.ceil(player.hp) + ' / ' + player.maxHp, bx + 6, by + bh / 2 + 0.5);
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillStyle = '#e8e8ee'; ctx.fillText('LV ' + player.level, bx, by + bh + 14);
+  // weapon slots: glyph box + level pips, wrapping into rows of six on narrow screens
+  const perRow = W < 700 ? 6 : 12;
+  let sx = bx + 44, sy = by + bh + 6;
+  const rows = Math.ceil(player.weapons.length / perRow) || 1;
+  for (let i = 0; i < player.weapons.length; i++) {
+    const w = player.weapons[i];
+    if (i && i % perRow === 0) { sx = bx + 44; sy += 30; }
+    ctx.fillStyle = w.def.evolved ? '#ffd23a' : 'rgba(0,0,0,0.6)'; ctx.fillRect(sx, sy, 20, 20);
+    ctx.fillStyle = w.def.color || '#ccc'; ctx.fillRect(sx + 2, sy + 2, 16, 16);
+    ctx.fillStyle = '#111'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(w.def.glyph || '?', sx + 10, sy + 10.5);
+    ctx.fillStyle = w.def.evolved ? '#ffd23a' : '#fff'; ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(w.def.evolved ? '★' : String(w.level), sx + 19, sy + 26);
+    sx += 24;
+  }
+  // passive slots on the row below the weapons
+  sx = bx + 44;
+  const py2 = by + bh + 6 + rows * 30 + 4;
+  for (let i = 0; i < player.passives.length; i++) {
+    const p = player.passives[i];
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(sx, py2, 16, 16);
+    ctx.fillStyle = p.def.color || '#ccc'; ctx.fillRect(sx + 2, py2 + 2, 12, 12);
+    ctx.fillStyle = '#111'; ctx.font = 'bold 9px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(p.def.glyph || '?', sx + 8, py2 + 8.5);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 8px system-ui, sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(String(p.level), sx + 15, py2 + 21);
+    sx += 20;
+  }
+  ctx.textAlign = 'left';
+  // event banner (evolution / chest supplies)
+  if (game.banner) {
+    const B = game.banner, a = B.t < 0.3 ? B.t / 0.3 : B.t > 2.0 ? Math.max(0, 1 - (B.t - 2.0) / 0.6) : 1;
+    ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    let fs = Math.min(26, W / 14);
+    ctx.font = 'bold ' + fs + 'px system-ui, sans-serif';
+    const tw = ctx.measureText(B.text).width;
+    if (tw > W - 24) { fs = Math.max(11, fs * (W - 24) / tw); ctx.font = 'bold ' + fs + 'px system-ui, sans-serif'; }
+    const byy = game.menu ? H * 0.12 : H * 0.28;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, byy - 22, W, 44);
+    ctx.fillStyle = B.color || '#fff'; ctx.fillText(B.text, W / 2, byy);
+    ctx.globalAlpha = 1;
+  }
+  // timer
+  ctx.textAlign = 'center'; ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillStyle = '#fff'; ctx.fillText(fmtTime(game.ended === 'victory' ? game.victoryAt : game.elapsed), W / 2, by + bh / 2 + 1);
+  // active debuffs
+  let dy = by + bh + 14;
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  for (const id in player.debuffs) {
+    if (!(player.debuffs[id] > 0)) continue;
+    const D = DEBUFFS[id]; if (!D) continue;
+    ctx.fillStyle = D.color; ctx.fillText(D.label, W / 2, dy); dy += 13;
+  }
+  // kills
+  ctx.textAlign = 'right'; ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillStyle = '#fff'; ctx.fillText(game.kills + ' KILLS', W - 12, by + bh / 2 + 1);
+  ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#9aa';
+  ctx.fillText((game.autoplay ? 'AUTOPLAY' : (drag.active ? 'TOUCH' : 'WASD / ARROWS / DRAG')) + (SFX.muted ? '  ·  MUTED (M)' : SFX.ctx ? '  ·  SOUND (M)' : ''), W - 12, by + bh + 14);
+  ctx.font = 'bold 10px system-ui, sans-serif'; ctx.fillStyle = '#b8c0d0';
+  ctx.fillText((W < 700 ? 'D' : 'DISTRICT ') + game.stage + ' · ' + stageDef().name.toUpperCase(), W - 12, by + bh + 28);
+  ctx.font = '11px system-ui, sans-serif';
+  if (game.nAlly > 0) { ctx.fillStyle = '#ff9a9a'; ctx.fillText(game.nAlly + (game.nAlly === 1 ? ' ALLY' : ' ALLIES'), W - 12, by + bh + 42); }
+  drawBossHUD();
+  if (game.stageFx > 0) { ctx.globalAlpha = clamp(game.stageFx, 0, 0.6) * 0.7; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+}
+// boss health along the bottom edge, plus an edge arrow when the podium is off screen
+function drawBossHUD() {
+  const B = game.boss;
+  if (!B || B.dead) return;
+  const bw = Math.min(320, W - 40), bx = (W - bw) / 2, by = H - SAFE_BOTTOM - 30, bh = 12;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+  ctx.fillStyle = '#1b2440'; ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = B.hoarse ? '#7f8fb0' : '#2b62c4'; ctx.fillRect(bx, by, bw * clamp(B.hp / B.maxHp, 0, 1), bh);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  let label = B.type.name.toUpperCase();
+  if (B.type.amps) label += B.hoarse ? '  ·  HOARSE' : '  ·  AMPS ' + B.ampsAlive;
+  ctx.fillText(label, W / 2, by - 12);
+  const sx = B.x - cam.x, sy = B.y - cam.y;
+  if (sx > 30 && sx < W - 30 && sy > SAFE_TOP + 90 && sy < H - SAFE_BOTTOM - 60) return;
+  const cx = W / 2, cy = H / 2, dx = sx - cx, dy = sy - cy;
+  const t = Math.min((W / 2 - 34) / Math.abs(dx || 1e-6), (H / 2 - 90) / Math.abs(dy || 1e-6));
+  const ax = cx + dx * t, ay = cy + dy * t, ang = Math.atan2(dy, dx);
+  ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
+  ctx.fillStyle = '#7fb4ff';
+  ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -9); ctx.lineTo(-4, 0); ctx.lineTo(-8, 9); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.font = 'bold 10px system-ui, sans-serif'; ctx.fillStyle = '#7fb4ff';
+  ctx.fillText('PODIUM', ax, ay + (dy > 0 ? -16 : 18));
+}
+
+function drawJoystick() {
+  if (!drag.active || game.autoplay) return;
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(drag.sx, drag.sy, JOY_R, 0, TAU); ctx.stroke();
+  const dx = drag.x - drag.sx, dy = drag.y - drag.sy, l = Math.hypot(dx, dy) || 1, m = Math.min(l, JOY_R);
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath(); ctx.arc(drag.sx + dx / l * m, drag.sy + dy / l * m, 18, 0, TAU); ctx.fill();
+}
+
+function drawPanel(x, y, w, h, hl) {
+  ctx.fillStyle = hl ? 'rgba(60,22,26,0.96)' : 'rgba(18,18,24,0.94)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = hl ? '#e04848' : '#44444e'; ctx.lineWidth = hl ? 3 : 1.5;
+  ctx.strokeRect(x, y, w, h);
+}
+
+function drawMenu() {
+  const m = game.menu;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+  const cw = Math.min(360, W - 32), ch = 74, gap = 12;
+  const total = m.options.length * (ch + gap) - gap;
+  const x = (W - cw) / 2;
+  let y = (H - total) / 2 + 10;
+  m.rects = [];
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 22px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText('LEVEL UP  ·  LV ' + player.level, W / 2, y - 44);
+  for (let i = 0; i < m.options.length; i++) {
+    const o = m.options[i];
+    const hl = i === m.cursor;
+    drawPanel(x, y, cw, ch, hl);
+    m.rects.push({ x, y, w: cw, h: ch });
+    // glyph box
+    if (o.def && o.def.glyph) {
+      ctx.fillStyle = o.def.color || '#ccc'; ctx.fillRect(x + 12, y + 12, 26, 26);
+      ctx.fillStyle = '#111'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(o.def.glyph, x + 25, y + 25.5);
+    }
+    const tx = x + (o.def && o.def.glyph ? 48 : 16);
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 17px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+    ctx.fillText(o.name, tx, y + 22);
+    ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = '#ffb4b4';
+    ctx.textAlign = 'right'; ctx.fillText(o.sub, x + cw - 14, y + 22);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#cfcfd8'; ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText(o.desc, tx, y + 50);
+    if (hl && m.hold > 0) { ctx.fillStyle = '#e04848'; ctx.fillRect(x, y + ch - 4, cw * clamp(m.hold / 0.45, 0, 1), 4); }
+    y += ch + gap;
+  }
+  ctx.textAlign = 'center'; ctx.font = '13px system-ui, sans-serif'; ctx.fillStyle = '#aab';
+  ctx.fillText(game.autoplay ? 'autoplay is choosing…' : 'tap a card  ·  or up / down + hold RIGHT / Enter', W / 2, y + 8);
+}
+
+// title screen: drawn over the attract-mode demo that runs underneath it
+function drawTitle() {
+  ctx.fillStyle = 'rgba(8,8,12,0.66)'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const big = Math.min(54, W / 8), cy = H / 2 - big * 0.6;
+  // the masked figure, large, above the wordmark
+  ctx.save(); ctx.translate(W / 2, cy - big * 1.9); ctx.scale(2.6, 2.6);
+  drawPlayerSprite(0, 0, 1, Math.sin(game.time * 3) * 1.2, true);
+  ctx.restore();
+  // wordmark: red over white with a drop shadow and a painted red rule
+  ctx.save(); ctx.translate(W / 2, cy); ctx.rotate(-0.03);
+  ctx.font = 'bold ' + big + 'px system-ui, sans-serif';
+  ctx.fillStyle = '#000'; ctx.fillText('ANTIFA', 3, 3); ctx.fillText('SURVIVORS', 3, big + 3);
+  ctx.fillStyle = '#e04848'; ctx.fillText('ANTIFA', 0, 0);
+  ctx.fillStyle = '#fff'; ctx.fillText('SURVIVORS', 0, big);
+  ctx.fillStyle = '#c8202a'; ctx.fillRect(-big * 2.3, big * 1.62, big * 4.6, 4);
+  ctx.restore();
+  let y = cy + big * 2.25;
+  const lines = ['WASD / arrows on desktop  ·  drag anywhere on touch', 'twelve weapons  ·  six passives  ·  five evolutions  ·  two districts', 'M toggles sound'];
+  ctx.fillStyle = '#cfcfd8';
+  for (const L of lines) { fitFont(L, W - 32, 14, ''); ctx.fillText(L, W / 2, y); y += 20; }
+  y += 8;
+  const b = game.best;
+  if (b) {
+    const str = 'BEST RUN: ' + (b.victory ? 'VICTORY in ' + fmtTime(b.time) : fmtTime(b.time) + ' survived') + '  ·  ' + b.kills + ' kills  ·  LV ' + b.level;
+    ctx.fillStyle = '#ffd23a'; fitFont(str, W - 32, 13); ctx.fillText(str, W / 2, y); y += 26;
+  }
+  if (Math.floor(game.time * 2) % 2 === 0) { ctx.fillStyle = '#fff'; fitFont('press a key or touch to start', W - 32, 17); ctx.fillText('press a key or touch to start', W / 2, y + 4); }
+  ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = '#778';
+  ctx.fillText('demo running behind this screen', W / 2, H - SAFE_BOTTOM - 16);
+}
+
+// the run summary shared by the death and victory screens
+function runRows(victory) {
+  const rows = [
+    [victory ? 'cleared in' : 'survived', fmtTime(victory ? game.victoryAt : game.elapsed)], ['kills', String(game.kills)], ['level reached', String(player.level)],
+    ['districts', game.stage + ' / ' + STAGES.length], ['bosses silenced', game.bossesDefeated + ' / ' + STAGES.length],
+    ['weapons', player.weapons.length + '  (' + player.evolutions.length + ' evolved)'], ['passives', String(player.passives.length)],
+    ['chests opened', String(game.chestsOpened)], ['nipsters exposed', String(game.nipsterRevealed)],
+  ];
+  if (!victory && game.lastHit) rows.push(['finished off by', damageSourceName(game.lastHit)]);
+  let worst = null, wv = 0;
+  for (const k in game.dmgLog) if (game.dmgLog[k] > wv) { wv = game.dmgLog[k]; worst = k; }
+  if (worst) rows.push(['worst enemy', damageSourceName(worst) + ' (' + Math.round(wv) + ')']);
+  return rows;
+}
+function drawSummary(rows, y) {
+  ctx.font = '14px system-ui, sans-serif';
+  const half = Math.min(160, W * 0.42), lx = W / 2 - half, rx = W / 2 + half;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(lx - 12, y - 14, half * 2 + 24, rows.length * 20 + 8);
+  for (const r of rows) {
+    ctx.textAlign = 'left'; ctx.fillStyle = '#aab'; ctx.fillText(r[0], lx, y);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#fff'; ctx.fillText(r[1], rx, y);
+    y += 20;
+  }
+  ctx.textAlign = 'center';
+  return y;
+}
+function drawDeath() {
+  // the overlay fades in behind the knocked-down figure, then the summary
+  const f = clamp(game.deathT / 1.2, 0, 1);
+  ctx.fillStyle = 'rgba(0,0,0,' + (0.66 * f).toFixed(3) + ')'; ctx.fillRect(0, 0, W, H);
+  if (game.deathT < 0.5) return;
+  ctx.globalAlpha = clamp((game.deathT - 0.5) / 0.6, 0, 1);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const cy = H / 2 - 130;
+  ctx.font = 'bold ' + Math.min(44, W / 8) + 'px system-ui, sans-serif'; ctx.fillStyle = '#e04848'; ctx.fillText('RUN OVER', W / 2, cy);
+  const sub = 'fell in district ' + game.stage + '  ·  ' + stageDef().name;
+  fitFont(sub, W - 32, 16); ctx.fillStyle = '#fff'; ctx.fillText(sub, W / 2, cy + 34);
+  let y = drawSummary(runRows(false), cy + 70);
+  if (game.newBest) { ctx.fillStyle = '#ffd23a'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.fillText('NEW BEST RUN', W / 2, y + 12); y += 22; }
+  if (!game.autoplay && game.time - game.endedAt > 1.5 && Math.floor(game.time * 2) % 2 === 0) { ctx.fillStyle = '#cfcfd8'; ctx.font = '15px system-ui, sans-serif'; ctx.fillText('press a key or touch to go again', W / 2, y + 16); }
+  ctx.globalAlpha = 1;
+}
+const SHOT_NAMES = { leaflet: 'Propaganda leaflets', slogan: "Der Redner's slogans" };
+function damageSourceName(k) {
+  if (ENEMY_TYPES[k]) return ENEMY_TYPES[k].name;
+  if (k.indexOf('shot:') === 0) return SHOT_NAMES[k.slice(5)] || k.slice(5);
+  return k;
+}
+function drawVictory() {
+  ctx.fillStyle = 'rgba(0,0,0,0.62)'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const cy = H / 2 - 120;
+  ctx.font = 'bold ' + Math.min(46, W / 8) + 'px system-ui, sans-serif'; ctx.fillStyle = '#ff5a5a'; ctx.fillText('VICTORY', W / 2, cy);
+  ctx.font = 'bold 17px system-ui, sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText('THE DISTRICTS ARE OURS', W / 2, cy + 36);
+  let y = drawSummary(runRows(true), cy + 74);
+  if (game.newBest) { ctx.fillStyle = '#ffd23a'; ctx.font = 'bold 15px system-ui, sans-serif'; ctx.fillText('NEW BEST RUN', W / 2, y + 12); y += 22; }
+  if (!game.autoplay && game.time - game.endedAt > 1.5 && Math.floor(game.time * 2) % 2 === 0) { ctx.fillStyle = '#cfcfd8'; ctx.font = '15px system-ui, sans-serif'; ctx.fillText('press a key or touch to go again', W / 2, y + 16); }
+}
+
+function render() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const sh = game.shake;
+  cam.x = player.x - W / 2 + (sh ? rand(-sh, sh) : 0);
+  cam.y = player.y - H / 2 + (sh ? rand(-sh, sh) : 0);
+  drawBackground();
+  drawZones();
+  drawWeaponAuras();
+  drawGems();
+  drawChests();
+  drawEnemies();
+  drawOverEffects();
+  drawPlayer();
+  drawProjectiles();
+  drawEnemyShots();
+  drawParticles();
+  if (game.attract) { drawTitle(); return; }
+  drawHUD();
+  drawJoystick();
+  if (game.menu) drawMenu();
+  else if (!player.alive) drawDeath();
+  else if (game.ended === 'victory') drawVictory();
+}
+
+// ---------------------------------------------------------------------
+//  STATE CONTRACT
+// ---------------------------------------------------------------------
+function publishState() {
+  let onScreen = 0, crowd = 0, allies = 0, hiddenNow = 0, revealedNow = 0;
+  const mx = W / 2 + 64, my = H / 2 + 64;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.dead || Math.abs(e.x - player.x) > mx || Math.abs(e.y - player.y) > my) continue;
+    if (e.faction === 'hostile') onScreen++;
+    else if (e.faction === 'ally') allies++;
+    else if (!e.disguised) crowd++;
+    if (e.type.id === 'nipster') { if (e.disguised) hiddenNow++; else revealedNow++; }
+  }
+  const B = game.boss && !game.boss.dead ? game.boss : null;
+  window.__state = {
+    alive: player.alive,
+    kills: game.kills,
+    level: player.level,
+    elapsed: game.elapsed,
+    weapons: player.weapons.map((w) => w.def.name),
+    enemies: onScreen,
+    player: { x: player.x, y: player.y },
+    autoplay: game.autoplay,
+    passives: player.passives.map((p) => p.def.name),
+    passiveLevels: player.passives.map((p) => p.level),
+    weaponLevels: player.weapons.map((w) => w.level),
+    evolutions: player.evolutions.slice(),
+    chests: chests.length,
+    chestsOpened: game.chestsOpened,
+    bystanders: crowd,
+    allies,
+    // hidden / revealed count Nipsters over the run (hidden rises on spawn, revealed when one acts);
+    // onScreen is the live picture
+    nipsters: { hidden: game.nipsterHidden, revealed: game.nipsterRevealed, onScreen: { hidden: hiddenNow, revealed: revealedNow } },
+    bosses: { spawned: game.bossesSpawned, defeated: game.bossesDefeated },
+    boss: B ? { name: B.type.name, hp: B.hp, maxHp: B.maxHp, amps: B.ampsAlive, hoarse: B.hoarse } : null,
+    stage: game.stage,
+    stages: STAGES.length,
+    ended: game.ended,
+    victoryAt: game.ended === 'victory' ? game.victoryAt : null,
+    hp: player.hp, maxHp: player.maxHp, hpMin: game.hpMin,
+    sound: { context: !!SFX.ctx, running: !!(SFX.ctx && SFX.ctx.state === 'running'), muted: SFX.muted, played: SFX.played },
+    particles: particles.length,
+    fps: fpsValue,
+  };
+}
+
+// ---------------------------------------------------------------------
+//  MAIN LOOP  (fixed timestep, rendered every animation frame)
+// ---------------------------------------------------------------------
+let last = performance.now(), acc = 0;
+let fpsValue = 60, fpsFrames = 0, fpsTime = 0;
+let TURBO = 1;   // ?turbo=N runs the simulation N times faster (testing aid; default 1)
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000; last = now;
+  if (!(dt >= 0)) dt = 0;
+  if (dt > 0.25) dt = 0.25;
+  acc += dt * TURBO;
+  SFX.budget = 10;   // voices per rendered frame
+  let steps = 0;
+  const maxSteps = MAX_STEPS * TURBO;
+  while (acc >= DT && steps < maxSteps) { step(DT); acc -= DT; steps++; }
+  if (steps === maxSteps) acc = 0;
+  fpsFrames++; fpsTime += dt;
+  if (fpsTime >= 1) { fpsValue = fpsFrames / fpsTime; fpsFrames = 0; fpsTime = 0; }
+  render();
+  publishState();
+}
+document.addEventListener('visibilitychange', () => { last = performance.now(); acc = 0; });
+
+// ---------------------------------------------------------------------
+//  BOOT
+// ---------------------------------------------------------------------
+(function boot() {
+  const q = new URLSearchParams(location.search);
+  const ap = q.get('autoplay');
+  TURBO = clamp(Math.round(+q.get('turbo') || 1), 1, 20);
+  if (q.get('sound') === '0') SFX.enabled = false;
+  loadBest();
+  // debug hooks for scripted checks (never used by the game itself)
+  window.AF_DEBUG = {
+    data: { WEAPONS, PASSIVES, EVOLUTIONS, ENEMY_TYPES },
+    addWeapon(id) { const d = WEAPONS.find((x) => x.id === id); if (d && !ownedWeapon(id)) addWeapon(d); },
+    maxWeapon(id) { const w = ownedWeapon(id); if (w) { w.level = weaponMax(w.def); refreshStats(); } },
+    addPassive(id, lv) { const d = PASSIVES.find((x) => x.id === id); if (!d) return; let p = player.passives.find((x) => x.def === d); if (!p) { p = { def: d, level: 0 }; player.passives.push(p); } p.level = Math.min(d.maxLevel || 5, lv || 1); recomputeMods(); refreshStats(); },
+    dropChest() { dropChest(player.x + 40, player.y); },
+    readyEvolutions() { return EVOLUTIONS.filter(evolutionPossible).map((r) => r.into); },
+    mods() { return Object.assign({}, player.mods); },
+    setHp(v) { player.hp = v; if (v <= 0) damagePlayer(1, 'debug'); },
+    skipToBoss() { if (!game.boss && !game.ended) game.stageT = stageDef().bossAt; },
+    killBoss() { if (game.boss && !game.boss.dead) damageEnemy(game.boss, 1e9, true); },
+    boss() { return game.boss; },
+    dmgDealt() { return game.dmgDealt; },
+    sfx() { return { ctx: !!SFX.ctx, state: SFX.ctx ? SFX.ctx.state : null, muted: SFX.muted, failed: SFX.failed, played: SFX.played }; },
+    play(id) { playSound(id); },
+    audioInit() { audioInit(); },
+    game() { return game; },
+  };
+  if (ap === '1' || ap === 'true') startRun(true);
+  else if (ap === '0' || ap === 'false') startRun(false);
+  else { startRun(true); game.attract = true; }   // title screen over an attract-mode demo
+  publishState();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

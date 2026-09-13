@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d0d10">
+<title>Antifa Survivors</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:100%;height:100%;background:#0d0d10;overflow:hidden;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    touch-action:none;overscroll-behavior:none;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #wrap{position:fixed;inset:0;}
+  canvas{position:absolute;top:0;left:0;width:100%;height:100%;display:block;background:#15151b;}
+  #overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    flex-direction:column;color:#f2f2f2;text-align:center;padding:24px;
+    background:rgba(8,8,10,.72);z-index:5;}
+  #overlay.on{display:flex;}
+  #overlay h1{font-size:clamp(28px,7vw,54px);letter-spacing:.06em;text-transform:uppercase;}
+  #overlay h1 span{color:#e5352b;}
+  #overlay p{margin-top:14px;font-size:clamp(13px,3.4vw,17px);opacity:.85;line-height:1.5;max-width:34em;}
+  #overlay button{margin-top:26px;padding:14px 30px;font-size:17px;font-weight:700;letter-spacing:.08em;
+    text-transform:uppercase;color:#0d0d10;background:#e5352b;border:0;border-radius:4px;cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <div id="overlay">
+    <h1>Antifa <span>Survivors</span></h1>
+    <p>Move only. Everything else fires itself.<br>WASD / arrow keys, or drag anywhere on touch.</p>
+    <button id="startBtn">Start run</button>
+  </div>
+</div>
+<script>
+"use strict";
+/* ============================================================================
+   ANTIFA SURVIVORS — Round 1: playable core
+   Data-driven: weapons / enemies / passives / upgrades are plain-object arrays
+   consumed by generic systems. Later rounds add rows, not branches.
+   ========================================================================== */
+
+const AUTOPLAY = false;          // default; overridden by ?autoplay=1 / 0
+
+/* ---------------------------------------------------------------- CONFIG -- */
+
+const CONFIG = {
+  tick: 1 / 60,
+  world: { spawnPad: 90 },       // spawn ring padding outside the view
+  player: {
+    name: "Black bloc",
+    maxHp: 120, speed: 168, radius: 13,
+    pickupRadius: 46, magnet: 300, iframes: 0.55
+  },
+  xpCurve: (lvl) => Math.floor(9 + (lvl - 1) * 7 + Math.pow(lvl, 1.55)),
+};
+
+/* -- Weapons ---------------------------------------------------------------
+   Every weapon is a row: identity + base stats + per-level growth + a `fire`
+   function belonging to a VS "family". The engine never names a weapon.      */
+const WEAPONS = [
+  {
+    id: "bat", name: "Baseball bat", family: "whip", maxLevel: 8,
+    desc: "Melee arc in the facing direction. Knockback.",
+    base: { cooldown: 0.60, damage: 17, area: 96, arc: 2.5, knockback: 130, count: 1, pierce: 99 },
+    growth: { damage: 6, area: 6, cooldown: -0.032, arc: 0.07 },
+    levelUpAt: { 4: { count: 1 } },     // extra swing (back-swing) at level 4
+    fire(G, W, s) {
+      const p = G.player;
+      const dir = G.aimAngle();
+      for (let i = 0; i < s.count; i++) {
+        const a = dir + (i === 0 ? 0 : Math.PI);   // second swing sweeps behind
+        G.spawnMeleeArc(p.x, p.y, a, s, W);
+      }
+    }
+  }
+];
+
+/* -- Passives (declared now, granted from Round 3 on) ---------------------- */
+const PASSIVES = [
+  { id: "toecaps",  name: "Steel toecaps",   maxLevel: 5, stat: "damage",   per: 0.10 },
+  { id: "shoes",    name: "Running shoes",   maxLevel: 5, stat: "speed",    per: 0.08 },
+  { id: "mask",     name: "Black bloc mask", maxLevel: 5, stat: "armour",   per: 0.08 },
+  { id: "affinity", name: "Affinity group",  maxLevel: 5, stat: "count",    per: 1    },
+  { id: "adrenal",  name: "Adrenaline",      maxLevel: 5, stat: "cooldown", per: -0.06 },
+  { id: "spray",    name: "Spray paint",     maxLevel: 5, stat: "area",     per: 0.10 }
+];
+
+/* -- Enemies --------------------------------------------------------------- */
+const ENEMIES = [
+  {
+    id: "goon", name: "Skinhead goon", ai: "chase", hostile: true,
+    hp: 10, dmg: 9, speed: 62, radius: 12, xp: 1, weight: 1,
+    hpPerMin: 6, speedPerMin: 4.5,
+    color: "#2f5fb0", accent: "#d8d2c6", boot: "#151519"
+  }
+];
+
+/* -- Upgrade pool ----------------------------------------------------------
+   Generic offers built from owned/ownable weapons + passives. Weights drive
+   both the player's roll and the autoplay pick policy.                       */
+const UPGRADE_WEIGHTS = { newWeapon: 100, weaponLevel: 80, newPassive: 70, passiveLevel: 45, heal: 18 };
+
+/* -- Stages ---------------------------------------------------------------- */
+const STAGES = [
+  { id: 1, name: "Innenstadt", from: 0,   to: 240, density: 1.0, bg: "#15151b", grid: "#22222c" }
+];
+
+/* ------------------------------------------------------------------ UTIL -- */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const rint = (a, b) => Math.floor(rnd(a, b + 1));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+function angLerp(a, b, t) { let d = ((b - a + Math.PI) % TAU) - Math.PI; if (d < -Math.PI) d += TAU; return a + d * t; }
+
+/* ------------------------------------------------------------- CANVAS ----- */
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d", { alpha: false });
+let VW = 800, VH = 600, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  VW = Math.max(320, window.innerWidth  || document.documentElement.clientWidth  || 800);
+  VH = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 600);
+  cv.width  = Math.round(VW * DPR);
+  cv.height = Math.round(VH * DPR);
+  cv.style.width = VW + "px";
+  cv.style.height = VH + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 120));
+resize();
+
+/* -------------------------------------------------------------- INPUT ----- */
+const Input = {
+  keys: Object.create(null),
+  dragActive: false, dragX: 0, dragY: 0, originX: 0, originY: 0,
+  vec: { x: 0, y: 0 },
+  touchUsed: false,
+  reset() { this.dragActive = false; this.vec.x = 0; this.vec.y = 0; }
+};
+const KEYMAP = {
+  KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down",
+  KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right"
+};
+function keyName(e) {
+  if (e.code && KEYMAP[e.code]) return KEYMAP[e.code];
+  const k = e.key;
+  if (!k) return null;
+  const m = { w: "up", W: "up", s: "down", S: "down", a: "left", A: "left", d: "right", D: "right",
+              ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+  return m[k] || null;
+}
+window.addEventListener("keydown", (e) => {
+  const n = keyName(e);
+  if (n) { Input.keys[n] = true; if (e.preventDefault) e.preventDefault(); }
+}, { passive: false });
+window.addEventListener("keyup", (e) => {
+  const n = keyName(e); if (n) Input.keys[n] = false;
+});
+window.addEventListener("blur", () => { Input.keys = Object.create(null); Input.reset(); });
+
+const JOY_MAX = 58, JOY_DEAD = 4;
+function dragStart(x, y) { Input.dragActive = true; Input.originX = x; Input.originY = y; Input.dragX = x; Input.dragY = y; updateDrag(); }
+function dragMove(x, y) { if (!Input.dragActive) { dragStart(x, y); return; } Input.dragX = x; Input.dragY = y; updateDrag(); }
+function dragEnd() { Input.dragActive = false; Input.vec.x = 0; Input.vec.y = 0; }
+function updateDrag() {
+  let dx = Input.dragX - Input.originX, dy = Input.dragY - Input.originY;
+  const d = Math.hypot(dx, dy);
+  if (d < JOY_DEAD) { Input.vec.x = 0; Input.vec.y = 0; return; }
+  const m = Math.min(d, JOY_MAX) / JOY_MAX;
+  Input.vec.x = (dx / d) * m; Input.vec.y = (dy / d) * m;
+}
+function touchXY(t) { return [t.clientX, t.clientY]; }
+cv.addEventListener("touchstart", (e) => {
+  Input.touchUsed = true;
+  const t = e.changedTouches[0]; if (t) dragStart(...touchXY(t));
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+cv.addEventListener("touchmove", (e) => {
+  Input.touchUsed = true;
+  const t = e.changedTouches[0]; if (t) dragMove(...touchXY(t));
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+const endT = (e) => { dragEnd(); if (e && e.cancelable) e.preventDefault(); };
+cv.addEventListener("touchend", endT, { passive: false });
+cv.addEventListener("touchcancel", endT, { passive: false });
+// also on window so a drag that leaves the canvas keeps registering
+window.addEventListener("touchmove", (e) => {
+  if (!Input.dragActive) return;
+  const t = e.changedTouches[0]; if (t) dragMove(...touchXY(t));
+}, { passive: true });
+
+cv.addEventListener("mousedown", (e) => { if (Input.touchUsed) return; dragStart(e.clientX, e.clientY); });
+window.addEventListener("mousemove", (e) => { if (Input.touchUsed || !Input.dragActive) return; dragMove(e.clientX, e.clientY); });
+window.addEventListener("mouseup", () => { if (Input.touchUsed) return; dragEnd(); });
+
+/* ================================================================ GAME ==== */
+const G = {
+  /* run state */
+  running: false, alive: true, ended: false,
+  time: 0, kills: 0, level: 1, xp: 0, xpNeed: CONFIG.xpCurve(1),
+  stageIdx: 0,
+  /* entities */
+  player: null,
+  enemies: [], bystanders: [], allies: [], shots: [], eshots: [],
+  zones: [], gems: [], fx: [], texts: [],
+  /* inventory */
+  weapons: [], passives: [], evolutions: [],
+  /* spawning */
+  spawnAcc: 0,
+  cam: { x: 0, y: 0 },
+  autoplay: AUTOPLAY,
+  aiTarget: { x: 0, y: 0, t: 0 },
+  banner: null,
+  shake: 0,
+  fps: 60, _fAcc: 0, _fCount: 0
+};
+
+function defOf(list, id) { for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
+
+/* ---- inventory ----------------------------------------------------------- */
+function ownWeapon(id) { for (const w of G.weapons) if (w.id === id) return w; return null; }
+function ownPassive(id) { for (const p of G.passives) if (p.id === id) return p; return null; }
+
+function addWeapon(id) {
+  const def = defOf(WEAPONS, id); if (!def) return null;
+  let w = ownWeapon(id);
+  if (w) { if (w.level < def.maxLevel) w.level++; return w; }
+  w = { id, def, level: 1, cd: 0, name: def.name };
+  G.weapons.push(w);
+  return w;
+}
+function addPassive(id) {
+  const def = defOf(PASSIVES, id); if (!def) return null;
+  let p = ownPassive(id);
+  if (p) { if (p.level < def.maxLevel) p.level++; return p; }
+  p = { id, def, level: 1, name: def.name };
+  G.passives.push(p);
+  return p;
+}
+
+/* Aggregated passive modifiers — generic, keyed by stat name. */
+function mods() {
+  const m = { damage: 1, speed: 1, area: 1, cooldown: 1, count: 0, armour: 0 };
+  for (const p of G.passives) {
+    const s = p.def.stat, v = p.def.per * p.level;
+    if (s === "count") m.count += v;
+    else if (s === "armour") m.armour += v;
+    else if (s === "cooldown") m.cooldown += v;
+    else m[s] += v;
+  }
+  m.cooldown = clamp(m.cooldown, 0.35, 2);
+  m.armour = clamp(m.armour, 0, 0.7);
+  return m;
+}
+
+/* Effective stats for a weapon instance: base + growth*(lvl-1), then passives. */
+function statsOf(w) {
+  const d = w.def, L = w.level - 1, s = {};
+  for (const k in d.base) s[k] = d.base[k];
+  if (d.growth) for (const k in d.growth) s[k] = (s[k] || 0) + d.growth[k] * L;
+  if (d.levelUpAt) for (const lvl in d.levelUpAt) {
+    if (w.level >= +lvl) { const bump = d.levelUpAt[lvl]; for (const k in bump) s[k] = (s[k] || 0) + bump[k]; }
+  }
+  const m = G._mods;
+  s.damage = (s.damage || 0) * m.damage;
+  s.area = (s.area || 0) * m.area;
+  s.cooldown = Math.max(0.08, (s.cooldown || 1) * m.cooldown);
+  if (d.projectile !== false) s.count = (s.count || 1) + (d.noAmount ? 0 : m.count);
+  s.count = Math.max(1, Math.round(s.count || 1));
+  return s;
+}
+
+/* ---- run setup ----------------------------------------------------------- */
+function startRun(auto) {
+  G.running = true; G.alive = true; G.ended = false;
+  G.time = 0; G.kills = 0; G.level = 1; G.xp = 0; G.xpNeed = CONFIG.xpCurve(1);
+  G.stageIdx = 0; G.spawnAcc = 0; G.shake = 0; G.banner = null;
+  G.enemies.length = 0; G.bystanders.length = 0; G.allies.length = 0;
+  G.shots.length = 0; G.eshots.length = 0; G.zones.length = 0;
+  G.gems.length = 0; G.fx.length = 0; G.texts.length = 0;
+  G.weapons = []; G.passives = []; G.evolutions = [];
+  G.autoplay = !!auto;
+  G.player = {
+    x: 0, y: 0, vx: 0, vy: 0,
+    hp: CONFIG.player.maxHp, maxHp: CONFIG.player.maxHp,
+    r: CONFIG.player.radius, face: -Math.PI / 2, inv: 0, walk: 0, hurt: 0
+  };
+  G.cam.x = 0; G.cam.y = 0;
+  G._mods = mods();
+  addWeapon("bat");
+  syncState();
+}
+
+/* ---- spawning ------------------------------------------------------------ */
+function stage() { return STAGES[Math.min(G.stageIdx, STAGES.length - 1)]; }
+
+function spawnRate() {
+  const t = G.time, st = stage();
+  // waves of rising density
+  const base = 0.8 + t * 0.030 + Math.pow(t / 60, 2) * 0.55;
+  const pulse = 1 + 0.45 * Math.sin(t / 11);
+  return base * pulse * st.density;
+}
+function enemyCap() { return Math.min(220, 34 + Math.floor(G.time * 0.55)); }
+
+function spawnPoint() {
+  // spawn on an ellipse just outside the view, so enemies arrive from every
+  // edge at a comparable distance instead of far off along the long axis
+  const a = Math.random() * TAU;
+  const rx = VW * 0.5 + CONFIG.world.spawnPad + rnd(0, 60);
+  const ry = VH * 0.5 + CONFIG.world.spawnPad + rnd(0, 60);
+  return { x: G.player.x + Math.cos(a) * rx, y: G.player.y + Math.sin(a) * ry };
+}
+
+function spawnEnemy(id, x, y) {
+  const def = defOf(ENEMIES, id); if (!def) return null;
+  const min = G.time / 60;
+  const e = {
+    def, id, x, y, vx: 0, vy: 0, kx: 0, ky: 0,
+    hp: def.hp + (def.hpPerMin || 0) * min,
+    maxHp: def.hp + (def.hpPerMin || 0) * min,
+    speed: def.speed + (def.speedPerMin || 0) * min,
+    r: def.radius, hit: 0, atkCd: 0, phase: Math.random() * TAU, dead: false,
+    hostile: def.hostile !== false, face: 0
+  };
+  G.enemies.push(e);
+  return e;
+}
+
+function doSpawning(dt) {
+  G.spawnAcc += spawnRate() * dt;
+  let guard = 24;
+  while (G.spawnAcc >= 1 && guard-- > 0) {
+    G.spawnAcc -= 1;
+    if (G.enemies.length >= enemyCap()) continue;
+    const p = spawnPoint();
+    spawnEnemy("goon", p.x, p.y);
+  }
+  if (G.spawnAcc > 40) G.spawnAcc = 40;
+}
+
+/* ---- combat helpers ------------------------------------------------------ */
+function spawnMeleeArc(x, y, ang, s, w) {
+  G.fx.push({ kind: "arc", x, y, ang, r: s.area, arc: s.arc, life: 0.18, max: 0.18 });
+  const r2 = s.area * s.area;
+  const half = s.arc * 0.5;
+  for (const e of G.enemies) {
+    if (e.dead) continue;
+    const dx = e.x - x, dy = e.y - y;
+    const dd = dx * dx + dy * dy;
+    if (dd > r2 + e.r * e.r) continue;
+    let a = Math.atan2(dy, dx) - ang;
+    a = Math.atan2(Math.sin(a), Math.cos(a));
+    if (Math.abs(a) > half) continue;
+    damageEnemy(e, s.damage, x, y, s.knockback);
+  }
+  G.shake = Math.min(6, G.shake + 2);
+}
+
+function damageEnemy(e, dmg, sx, sy, knock) {
+  if (e.dead) return;
+  e.hp -= dmg; e.hit = 0.12;
+  if (knock) {
+    const dx = e.x - sx, dy = e.y - sy, d = Math.hypot(dx, dy) || 1;
+    e.kx += (dx / d) * knock; e.ky += (dy / d) * knock;
+  }
+  if (e.hp <= 0) killEnemy(e);
+}
+
+function killEnemy(e) {
+  if (e.dead) return;
+  e.dead = true;
+  G.kills++;
+  G.gems.push({ x: e.x, y: e.y, v: e.def.xp || 1, t: 0 });
+  G.fx.push({ kind: "burst", x: e.x, y: e.y, life: 0.3, max: 0.3, c: e.def.color });
+}
+
+function damagePlayer(amount) {
+  const p = G.player;
+  if (!G.alive || p.inv > 0) return;
+  const m = G._mods;
+  p.hp -= amount * (1 - m.armour);
+  p.inv = CONFIG.player.iframes;
+  p.hurt = 0.3;
+  G.shake = Math.min(10, G.shake + 5);
+  if (p.hp <= 0) { p.hp = 0; G.alive = false; G.ended = "death"; }
+}
+
+/* ---- XP / levels --------------------------------------------------------- */
+function gainXp(v) {
+  G.xp += v;
+  while (G.xp >= G.xpNeed) {
+    G.xp -= G.xpNeed;
+    G.level++;
+    G.xpNeed = CONFIG.xpCurve(G.level);
+    levelUp();
+  }
+}
+
+/* Generic offer builder — reads the data tables, never names a weapon. */
+function buildOffers() {
+  const out = [];
+  for (const def of WEAPONS) {
+    const w = ownWeapon(def.id);
+    if (!w) { if (G.weapons.length < 6) out.push({ kind: "newWeapon", id: def.id, label: def.name, weight: UPGRADE_WEIGHTS.newWeapon }); }
+    else if (w.level < def.maxLevel) out.push({ kind: "weaponLevel", id: def.id, label: def.name + " Lv" + (w.level + 1), weight: UPGRADE_WEIGHTS.weaponLevel });
+  }
+  for (const def of PASSIVES) {
+    const p = ownPassive(def.id);
+    if (!p) { if (G.passives.length < 6) out.push({ kind: "newPassive", id: def.id, label: def.name, weight: UPGRADE_WEIGHTS.newPassive }); }
+    else if (p.level < def.maxLevel) out.push({ kind: "passiveLevel", id: def.id, label: def.name + " Lv" + (p.level + 1), weight: UPGRADE_WEIGHTS.passiveLevel });
+  }
+  out.push({ kind: "heal", id: "heal", label: "Medic kit", weight: UPGRADE_WEIGHTS.heal });
+  return out;
+}
+function weightedPick(list) {
+  let tot = 0; for (const o of list) tot += o.weight;
+  let r = Math.random() * tot;
+  for (const o of list) { r -= o.weight; if (r <= 0) return o; }
+  return list[list.length - 1];
+}
+function applyOffer(o) {
+  if (!o) return;
+  if (o.kind === "newWeapon" || o.kind === "weaponLevel") addWeapon(o.id);
+  else if (o.kind === "newPassive" || o.kind === "passiveLevel") addPassive(o.id);
+  else if (o.kind === "heal") G.player.hp = Math.min(G.player.maxHp, G.player.hp + 40);
+  G._mods = mods();
+  G.banner = { text: "LEVEL " + G.level + " — " + o.label, life: 2.2 };
+}
+function levelUp() {
+  // three offers, one taken (autoplay + player both use the weight table this round)
+  const pool = buildOffers();
+  const three = [];
+  const copy = pool.slice();
+  for (let i = 0; i < 3 && copy.length; i++) {
+    const o = weightedPick(copy);
+    three.push(o);
+    copy.splice(copy.indexOf(o), 1);
+  }
+  applyOffer(three[0]);
+  G.player.hp = Math.min(G.player.maxHp, G.player.hp + 8);
+}
+
+/* ---- aiming -------------------------------------------------------------- */
+function nearestEnemy(x, y, maxD) {
+  let best = null, bd = maxD ? maxD * maxD : Infinity;
+  for (const e of G.enemies) {
+    if (e.dead || !e.hostile) continue;
+    const dx = e.x - x, dy = e.y - y, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+G.aimAngle = function () {
+  const p = G.player;
+  if (Math.abs(p.vx) + Math.abs(p.vy) > 6) return Math.atan2(p.vy, p.vx);
+  const e = nearestEnemy(p.x, p.y, 460);
+  if (e) return Math.atan2(e.y - p.y, e.x - p.x);
+  return p.face;
+};
+G.spawnMeleeArc = spawnMeleeArc;
+
+/* ---- autoplay policy ------------------------------------------------------
+   Scripted, not learned. Three weighted drives:
+     repel  — push out of the local cluster, ranged enemies weighted higher
+     engage — close on the nearest target so auto-fire weapons are in range
+     loot   — drift onto XP gems when the area is calm
+   The balance between repel and engage is what makes it kite rather than
+   either flee forever or stand still and die.                                */
+function autoplayVector() {
+  const p = G.player;
+  // Back-off ring sits just outside contact range, NOT outside weapon range —
+  // otherwise the policy kites so hard that auto-fire never reaches anything.
+  const dangerR = 52;
+  let rx = 0, ry = 0, threat = 0, crowd = 0;
+
+  for (const e of G.enemies) {
+    if (e.dead || !e.hostile) continue;
+    const dx = p.x - e.x, dy = p.y - e.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.001) continue;
+    if (d < 300) crowd++;
+    if (d > dangerR) continue;
+    const w = (e.def.ranged ? 2.2 : 1.0) * (dangerR - d) / dangerR;
+    rx += (dx / d) * w; ry += (dy / d) * w;
+    threat += w;
+  }
+
+  /* engage: pick a target and close to just inside our shortest weapon range */
+  let ex = 0, ey = 0;
+  let want = 1e9;
+  for (const w of G.weapons) {
+    const s = statsOf(w);
+    if (w.def.family === "whip" || w.def.family === "aura") want = Math.min(want, s.area * 0.62);
+  }
+  const searchR = Math.hypot(VW, VH) * 0.6;
+  let tgt = null, bd = 1e9, bestScore = -1e9;
+  for (const e of G.enemies) {
+    if (e.dead || !e.hostile) continue;
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d > searchR) continue;
+    // prioritise ranged enemies, then proximity
+    const score = (e.def.ranged ? 320 : 0) + (e.def.priority || 0) - d;
+    if (score > bestScore) { bestScore = score; tgt = e; bd = d; }
+  }
+  if (want > 1e8) want = 70;
+  want = Math.max(want, 46);
+  if (tgt) {
+    const dx = tgt.x - p.x, dy = tgt.y - p.y, d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d, uy = dy / d;
+    if (d > want) { ex = ux; ey = uy; }                 // close in
+    // orbit component: strafe around the target instead of walking straight in
+    ex += -uy * 0.55; ey += ux * 0.55;
+  }
+
+  /* loot */
+  let gx = 0, gy = 0;
+  if (threat < 1.2) {
+    let best = null, gbd = 1e9;
+    for (const g of G.gems) {
+      const d = (g.x - p.x) * (g.x - p.x) + (g.y - p.y) * (g.y - p.y);
+      if (d < gbd) { gbd = d; best = g; }
+    }
+    if (best) {
+      const dx = best.x - p.x, dy = best.y - p.y, d = Math.hypot(dx, dy) || 1;
+      gx = dx / d; gy = dy / d;
+    }
+  }
+
+  /* wander keeps it moving when the map is empty */
+  G.aiTarget.t -= CONFIG.tick;
+  if (G.aiTarget.t <= 0) {
+    const a = Math.random() * TAU, r = rnd(140, 360);
+    G.aiTarget.x = p.x + Math.cos(a) * r; G.aiTarget.y = p.y + Math.sin(a) * r;
+    G.aiTarget.t = rnd(1.2, 2.6);
+  }
+  let wx = G.aiTarget.x - p.x, wy = G.aiTarget.y - p.y;
+  const wd = Math.hypot(wx, wy) || 1; wx /= wd; wy /= wd;
+
+  /* panic scales with how hurt and how surrounded we are */
+  const hpFrac = p.hp / p.maxHp;
+  const panic = 1 + (1 - hpFrac) * 2.2 + Math.min(1.6, crowd / 26);
+  const engageW = tgt ? clamp(1.35 - (panic - 1) * 0.55, 0.25, 1.35) : 0;
+
+  let x = rx * 1.9 * panic + ex * engageW + gx * 0.6 + wx * (tgt ? 0.12 : 0.7);
+  let y = ry * 1.9 * panic + ey * engageW + gy * 0.6 + wy * (tgt ? 0.12 : 0.7);
+
+  const d = Math.hypot(x, y);
+  if (d < 0.001) return { x: 0, y: 0 };
+  return { x: x / d, y: y / d };
+}
+
+/* ---- update -------------------------------------------------------------- */
+function moveVector() {
+  if (G.autoplay) return autoplayVector();
+  let x = 0, y = 0;
+  if (Input.keys.left) x -= 1;
+  if (Input.keys.right) x += 1;
+  if (Input.keys.up) y -= 1;
+  if (Input.keys.down) y += 1;
+  if (x || y) { const d = Math.hypot(x, y); x /= d; y /= d; }
+  else if (Input.dragActive) { x = Input.vec.x; y = Input.vec.y; }
+  return { x, y };
+}
+
+function update(dt) {
+  if (!G.running) return;
+  G.time += dt;
+  const p = G.player;
+  const m = G._mods;
+
+  /* movement */
+  const mv = G.alive ? moveVector() : { x: 0, y: 0 };
+  const spd = CONFIG.player.speed * m.speed;
+  p.vx = mv.x * spd; p.vy = mv.y * spd;
+  p.x += p.vx * dt; p.y += p.vy * dt;
+  if (mv.x || mv.y) { p.face = angLerp(p.face, Math.atan2(mv.y, mv.x), 0.35); p.walk += dt * 9; }
+  if (p.inv > 0) p.inv -= dt;
+  if (p.hurt > 0) p.hurt -= dt;
+
+  /* camera */
+  G.cam.x += (p.x - G.cam.x) * Math.min(1, dt * 10);
+  G.cam.y += (p.y - G.cam.y) * Math.min(1, dt * 10);
+
+  /* spawning */
+  if (G.alive) doSpawning(dt);
+
+  /* weapons */
+  if (G.alive) {
+    for (const w of G.weapons) {
+      const s = statsOf(w);
+      w.cd -= dt;
+      if (w.cd <= 0) { w.cd += s.cooldown; if (w.cd < 0) w.cd = s.cooldown; w.def.fire(G, w, s); }
+    }
+  }
+
+  /* enemies */
+  const cullR = Math.max(VW, VH) * 1.9;
+  for (let i = G.enemies.length - 1; i >= 0; i--) {
+    const e = G.enemies[i];
+    if (e.dead) { G.enemies.splice(i, 1); continue; }
+    const dx = p.x - e.x, dy = p.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d > cullR) { G.enemies.splice(i, 1); continue; }
+
+    if (e.def.ai === "chase") {
+      const sp = e.speed;
+      e.vx = (dx / d) * sp; e.vy = (dy / d) * sp;
+    }
+    e.face = Math.atan2(dy, dx);
+    e.x += (e.vx + e.kx) * dt;
+    e.y += (e.vy + e.ky) * dt;
+    const decay = Math.pow(0.0016, dt);
+    e.kx *= decay; e.ky *= decay;
+    if (e.hit > 0) e.hit -= dt;
+    if (e.atkCd > 0) e.atkCd -= dt;
+
+    /* contact damage */
+    if (e.hostile && d < e.r + p.r && G.alive) {
+      if (e.atkCd <= 0) { damagePlayer(e.def.dmg); e.atkCd = 0.6; }
+    }
+  }
+
+  /* enemy separation (cheap: sampled pairs, keeps 200+ mobs at 60fps) */
+  separate(G.enemies);
+
+  /* gems */
+  const magnet = CONFIG.player.magnet, pr = CONFIG.player.pickupRadius;
+  for (let i = G.gems.length - 1; i >= 0; i--) {
+    const g = G.gems[i];
+    g.t += dt;
+    const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy) || 1;
+    if (d < magnet) {
+      const pull = Math.min(560, 90 + (magnet - d) * 2.4);
+      g.x += (dx / d) * pull * dt; g.y += (dy / d) * pull * dt;
+    }
+    if (d < pr) { gainXp(g.v); G.gems.splice(i, 1); }
+    else if (d > cullR) G.gems.splice(i, 1);
+  }
+
+  /* fx */
+  for (let i = G.fx.length - 1; i >= 0; i--) {
+    const f = G.fx[i]; f.life -= dt; if (f.life <= 0) G.fx.splice(i, 1);
+  }
+  if (G.banner) { G.banner.life -= dt; if (G.banner.life <= 0) G.banner = null; }
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 22);
+
+  syncState();
+}
+
+let sepPhase = 0;
+function separate(list) {
+  const n = list.length;
+  if (n < 2) return;
+  sepPhase = (sepPhase + 1) % 2;
+  for (let i = sepPhase; i < n; i += 2) {
+    const a = list[i];
+    if (a.dead) continue;
+    for (let k = 1; k <= 3; k++) {
+      const b = list[(i + k * 7 + sepPhase) % n];
+      if (!b || b === a || b.dead) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const rr = a.r + b.r;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 0.0001 && d2 < rr * rr) {
+        const d = Math.sqrt(d2);
+        const push = (rr - d) * 0.35;
+        const ux = dx / d, uy = dy / d;
+        a.x -= ux * push; a.y -= uy * push;
+        b.x += ux * push; b.y += uy * push;
+      }
+    }
+  }
+}
+
+/* ---- state contract ------------------------------------------------------ */
+const weaponNames = () => G.weapons.map(w => w.name);
+function syncState() {
+  const p = G.player || { x: 0, y: 0 };
+  let hostiles = 0;
+  for (const e of G.enemies) if (!e.dead && e.hostile) hostiles++;
+  window.__state = {
+    alive: !!G.alive,
+    kills: G.kills | 0,
+    level: G.level | 0,
+    elapsed: +G.time.toFixed(3),
+    weapons: weaponNames(),
+    enemies: hostiles,
+    player: { x: +p.x.toFixed(2), y: +p.y.toFixed(2) },
+    autoplay: !!G.autoplay,
+    passives: G.passives.map(x => x.name),
+    evolutions: G.evolutions.slice(),
+    bystanders: G.bystanders.length,
+    nipsters: { hidden: 0, revealed: 0 },
+    bosses: { spawned: 0, defeated: 0 },
+    stage: G.stageIdx + 1,
+    ended: G.ended === false ? false : G.ended,
+    hp: Math.max(0, Math.round(G.player ? G.player.hp : 0)),
+    fps: Math.round(G.fps)
+  };
+}
+syncState();
+
+/* ================================================================ RENDER == */
+function worldToScreen(x, y) { return [x - G.cam.x + VW / 2, y - G.cam.y + VH / 2]; }
+
+function drawGrid() {
+  const st = stage();
+  ctx.fillStyle = st.bg;
+  ctx.fillRect(0, 0, VW, VH);
+  const step = 64;
+  const ox = ((-G.cam.x + VW / 2) % step + step) % step;
+  const oy = ((-G.cam.y + VH / 2) % step + step) % step;
+  ctx.strokeStyle = st.grid; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = ox; x < VW; x += step) { ctx.moveTo(Math.round(x) + .5, 0); ctx.lineTo(Math.round(x) + .5, VH); }
+  for (let y = oy; y < VH; y += step) { ctx.moveTo(0, Math.round(y) + .5); ctx.lineTo(VW, Math.round(y) + .5); }
+  ctx.stroke();
+}
+
+function drawPlayer() {
+  const p = G.player;
+  const [sx, sy] = worldToScreen(p.x, p.y);
+  const bob = Math.sin(p.walk) * 1.6;
+  ctx.save();
+  ctx.translate(sx, sy + bob);
+  // shadow
+  ctx.fillStyle = "rgba(0,0,0,.35)";
+  ctx.beginPath(); ctx.ellipse(0, 12, 12, 5, 0, 0, TAU); ctx.fill();
+  // body / hoodie
+  const flash = p.hurt > 0 && ((p.hurt * 20) | 0) % 2 === 0;
+  ctx.fillStyle = flash ? "#e5352b" : "#1b1b21";
+  ctx.beginPath();
+  ctx.moveTo(-9, 12); ctx.lineTo(-10, -4);
+  ctx.quadraticCurveTo(0, -12, 10, -4); ctx.lineTo(9, 12);
+  ctx.closePath(); ctx.fill();
+  // hood
+  ctx.fillStyle = flash ? "#f06058" : "#25252d";
+  ctx.beginPath(); ctx.arc(0, -8, 8.6, 0, TAU); ctx.fill();
+  // face gap
+  ctx.fillStyle = "#0a0a0c";
+  ctx.beginPath(); ctx.arc(0, -7, 6.2, 0, TAU); ctx.fill();
+  // scarf / mask band
+  ctx.fillStyle = "#e5352b";
+  ctx.fillRect(-6.4, -8.2, 12.8, 3.4);
+  // eyes
+  ctx.fillStyle = "#f4f4f4";
+  ctx.fillRect(-4, -11.4, 2.6, 2);
+  ctx.fillRect(1.4, -11.4, 2.6, 2);
+  // arm holding bat, in facing dir
+  ctx.rotate(p.face);
+  ctx.strokeStyle = "#3a2a1e"; ctx.lineWidth = 3.4; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(4, 2); ctx.lineTo(15, -2); ctx.stroke();
+  ctx.restore();
+}
+
+function drawEnemy(e) {
+  const [sx, sy] = worldToScreen(e.x, e.y);
+  if (sx < -40 || sy < -40 || sx > VW + 40 || sy > VH + 40) return;
+  const d = e.def;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.fillStyle = "rgba(0,0,0,.3)";
+  ctx.beginPath(); ctx.ellipse(0, 11, 10, 4, 0, 0, TAU); ctx.fill();
+  const hurt = e.hit > 0;
+  // bomber jacket
+  ctx.fillStyle = hurt ? "#ffffff" : d.color;
+  ctx.beginPath();
+  ctx.moveTo(-8, 10); ctx.lineTo(-9, -3);
+  ctx.quadraticCurveTo(0, -10, 9, -3); ctx.lineTo(8, 10);
+  ctx.closePath(); ctx.fill();
+  // boots
+  ctx.fillStyle = hurt ? "#ffffff" : d.boot;
+  ctx.fillRect(-8, 8, 6, 4); ctx.fillRect(2, 8, 6, 4);
+  // shaved head
+  ctx.fillStyle = hurt ? "#ffffff" : d.accent;
+  ctx.beginPath(); ctx.arc(0, -9, 6, 0, TAU); ctx.fill();
+  ctx.restore();
+  // hp pip
+  if (e.hp < e.maxHp) {
+    const w = 20, f = clamp(e.hp / e.maxHp, 0, 1);
+    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(sx - w / 2, sy - 20, w, 3);
+    ctx.fillStyle = "#e5352b"; ctx.fillRect(sx - w / 2, sy - 20, w * f, 3);
+  }
+}
+
+function drawFx() {
+  for (const f of G.fx) {
+    const t = 1 - f.life / f.max;
+    const [sx, sy] = worldToScreen(f.x, f.y);
+    if (f.kind === "arc") {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(f.ang);
+      const sweep = f.arc;
+      ctx.strokeStyle = "rgba(245,238,220," + (1 - t) * 0.95 + ")";
+      ctx.lineWidth = 6 - t * 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, f.r * (0.65 + t * 0.35), -sweep / 2, sweep / 2);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(229,53,43," + (1 - t) * 0.5 + ")";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, f.r * (0.5 + t * 0.3), -sweep / 2, sweep / 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (f.kind === "burst") {
+      ctx.fillStyle = "rgba(229,53,43," + (1 - t) * 0.8 + ")";
+      ctx.beginPath(); ctx.arc(sx, sy, 4 + t * 13, 0, TAU); ctx.fill();
+    }
+  }
+}
+
+function drawGems() {
+  ctx.fillStyle = "#4be08a";
+  for (const g of G.gems) {
+    const [sx, sy] = worldToScreen(g.x, g.y);
+    if (sx < -10 || sy < -10 || sx > VW + 10 || sy > VH + 10) continue;
+    const s = 3.2 + Math.sin(g.t * 6) * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - s); ctx.lineTo(sx + s, sy); ctx.lineTo(sx, sy + s); ctx.lineTo(sx - s, sy);
+    ctx.closePath(); ctx.fill();
+  }
+}
+
+function drawHUD() {
+  const p = G.player;
+  // XP bar (top)
+  const xpf = clamp(G.xp / G.xpNeed, 0, 1);
+  ctx.fillStyle = "#0a0a0d"; ctx.fillRect(0, 0, VW, 8);
+  ctx.fillStyle = "#e5c34b"; ctx.fillRect(0, 0, VW * xpf, 8);
+
+  // HP bar
+  const bw = Math.min(240, VW * 0.5), bh = 12, bx = 14, by = 20;
+  ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+  ctx.fillStyle = "#33333c"; ctx.fillRect(bx, by, bw, bh);
+  const hf = clamp(p.hp / p.maxHp, 0, 1);
+  ctx.fillStyle = hf > 0.35 ? "#4be08a" : "#e5352b";
+  ctx.fillRect(bx, by, bw * hf, bh);
+  ctx.fillStyle = "#f2f2f2";
+  ctx.font = "bold 11px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(Math.ceil(p.hp) + " / " + p.maxHp, bx + 6, by + bh / 2 + 0.5);
+
+  ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillStyle = "#f2f2f2";
+  ctx.fillText("LV " + G.level, bx, by + 30);
+  ctx.fillText("KILLS " + G.kills, bx, by + 48);
+
+  const t = G.time;
+  const mm = String(Math.floor(t / 60)).padStart(2, "0");
+  const ss = String(Math.floor(t % 60)).padStart(2, "0");
+  ctx.textAlign = "center";
+  ctx.font = "bold 20px system-ui, sans-serif";
+  ctx.fillText(mm + ":" + ss, VW / 2, 26);
+
+  ctx.textAlign = "right";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillStyle = "rgba(242,242,242,.65)";
+  ctx.fillText((G.autoplay ? "AUTOPLAY · " : "") + stage().name.toUpperCase(), VW - 12, 26);
+
+  if (G.banner) {
+    const a = clamp(G.banner.life / 0.5, 0, 1);
+    ctx.textAlign = "center";
+    ctx.font = "bold 16px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(229,53,43," + a + ")";
+    ctx.fillText(G.banner.text, VW / 2, VH * 0.18);
+  }
+
+  // virtual joystick
+  if (Input.dragActive && !G.autoplay) {
+    ctx.strokeStyle = "rgba(242,242,242,.28)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(Input.originX, Input.originY, JOY_MAX, 0, TAU); ctx.stroke();
+    ctx.fillStyle = "rgba(229,53,43,.5)";
+    ctx.beginPath();
+    ctx.arc(Input.originX + Input.vec.x * JOY_MAX, Input.originY + Input.vec.y * JOY_MAX, 20, 0, TAU);
+    ctx.fill();
+  }
+
+  if (!G.alive) {
+    ctx.fillStyle = "rgba(8,8,10,.7)"; ctx.fillRect(0, 0, VW, VH);
+    ctx.textAlign = "center"; ctx.fillStyle = "#e5352b";
+    ctx.font = "bold 34px system-ui, sans-serif";
+    ctx.fillText("DOWN", VW / 2, VH / 2 - 10);
+    ctx.fillStyle = "#f2f2f2"; ctx.font = "14px system-ui, sans-serif";
+    ctx.fillText(G.kills + " fash stopped · " + mm + ":" + ss, VW / 2, VH / 2 + 20);
+  }
+}
+
+function render() {
+  ctx.save();
+  if (G.shake > 0.2) ctx.translate(rnd(-G.shake, G.shake), rnd(-G.shake, G.shake));
+  drawGrid();
+  drawGems();
+  for (const e of G.enemies) drawEnemy(e);
+  drawFx();
+  if (G.player) drawPlayer();
+  ctx.restore();
+  drawHUD();
+}
+
+/* ================================================================== LOOP ==
+   Fixed timestep at 60 Hz. Two drivers feed one tick(): requestAnimationFrame
+   is primary, and a timer watchdog takes over if rAF stalls (hidden tab,
+   headless throttling) so the simulation never freezes.                      */
+const STEP = CONFIG.tick;
+// TURBO is a test-harness fast-forward (?turbo=6). It multiplies how many
+// fixed steps run per frame; the simulation itself is unchanged. Default 1.
+const TURBO = clamp(parseFloat(new URLSearchParams(location.search).get("turbo")) || 1, 1, 20);
+let acc = 0, lastMs = 0, lastRaf = 0, driver = "raf";
+
+function tick(nowMs) {
+  if (!lastMs) lastMs = nowMs;
+  let dt = (nowMs - lastMs) / 1000;
+  lastMs = nowMs;
+  if (dt < 0) dt = 0;
+  if (dt > 0.25) dt = 0.25;
+
+  if (dt > 0) {
+    G._fAcc += dt; G._fCount++;
+    if (G._fAcc >= 0.5) { G.fps = G._fCount / G._fAcc; G._fAcc = 0; G._fCount = 0; }
+  }
+
+  acc += dt * TURBO;
+  let n = 0;
+  const budget = 20 * TURBO;
+  while (acc >= STEP && n < budget) { update(STEP); acc -= STEP; n++; }
+  if (acc > STEP * budget) acc = 0;
+
+  try { render(); } catch (err) { /* never let a draw glitch kill the loop */ }
+}
+
+function frame(ts) {
+  requestAnimationFrame(frame);
+  lastRaf = performance.now();
+  driver = "raf";
+  tick(ts);
+}
+requestAnimationFrame(frame);
+
+// watchdog: if rAF has not fired for 200ms, drive the sim from a timer instead
+setInterval(() => {
+  const now = performance.now();
+  if (now - lastRaf > 200) { driver = "timer"; tick(now); }
+}, 16);
+
+/* ============================================================== BOOTSTRAP = */
+const overlay = document.getElementById("overlay");
+const params = new URLSearchParams(location.search);
+const apParam = params.get("autoplay");
+
+function begin(auto) { overlay.classList.remove("on"); startRun(auto); }
+
+document.getElementById("startBtn").addEventListener("click", () => begin(AUTOPLAY));
+overlay.addEventListener("touchstart", (e) => { if (e.target.id !== "startBtn") begin(AUTOPLAY); });
+
+if (apParam === "1" || apParam === "true") begin(true);
+else if (apParam === "0" || apParam === "false") begin(false);
+else if (AUTOPLAY) begin(true);
+else {
+  // title screen: loop still runs and the canvas still animates
+  overlay.classList.add("on");
+  startRun(false);
+  G.running = false;
+  window.addEventListener("keydown", function once() { window.removeEventListener("keydown", once); begin(AUTOPLAY); });
+}
+
+// idle title animation so the canvas is never static
+setInterval(() => { if (!G.running) { G.cam.x += 0.35; G.cam.y += 0.2; } }, 33);
+
+window.addEventListener("error", (e) => { window.__lastError = String(e.message || e); });
+window.__G = G;   // debug handle
+</script>
+</body>
+</html>

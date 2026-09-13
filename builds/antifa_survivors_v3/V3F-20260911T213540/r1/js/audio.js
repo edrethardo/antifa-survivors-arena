@@ -1,0 +1,268 @@
+// Antifa Survivors — procedural soundtrack (WebAudio).
+//
+// A punk-rock loop: oscillator bass line + noise drums (kick/snare/hat) + a
+// distorted guitar chord, all routed through a WaveShaperNode distortion at a
+// 170-200 bpm tempo. Runs on a scheduler that looks ahead in real time so the
+// groove stays tight. No audio files, no network — every sample is synthesised.
+//
+// Browsers block audio until a user gesture. We start the AudioContext lazily on
+// the first key/touch (or as soon as allowed under ?autoplay=1) and resume it
+// whenever it is suspended.
+
+(function () {
+  "use strict";
+
+  let ctx = null;
+  let master = null; // gain to destination
+  let musicGain = null; // music bus
+  let sfxGain = null; // sfx bus
+  let shaper = null;
+  let noiseBuf = null;
+  let muted = false;
+  let playing = false; // music currently looping
+  let running = false; // scheduler armed
+  let nextNoteTime = 0;
+  let current16th = 0;
+  let bpm = 184;
+  let started = false;
+
+  // A minor-ish 4-bar punk progression, 16 steps each bar, 4 bars = 64 steps.
+  const BASS = [
+    55, 0, 55, 55, 65.41, 0, 55, 55, // bar 1 (A, C)
+    49, 0, 49, 49, 58.27, 0, 49, 49, // bar 2 (G, B)
+    41.2, 0, 41.2, 41.2, 49, 0, 41.2, 41.2, // bar 3 (D, G)
+    55, 0, 55, 55, 73.42, 0, 65.41, 55, // bar 4 (A, D, C -> A)
+  ];
+  // Chord (power-chord-ish) roots per 4-step beat: A, G, D, A
+  const CHORDS = [440, 392, 440, 494]; // root of the chord stabs
+  const CHORD_SEMIS = [0, 7, 12]; // root + 5th + octave
+
+  function distort(x) {
+    // classic tanh-ish distortion
+    const k = 28;
+    return (1 + k) * x / (1 + k * Math.abs(x));
+  }
+
+  function makeShaper() {
+    const n = 1024;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1) * 2 - 1;
+      curve[i] = distort(x);
+    }
+    const node = ctx.createWaveShaper();
+    node.curve = curve;
+    node.oversample = "2x";
+    return node;
+  }
+
+  function makeNoiseBuffer() {
+    const len = ctx.sampleRate * 1; // 1 second of white noise
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  function ensureContext() {
+    if (ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.5;
+    master.connect(ctx.destination);
+
+    // Music bus: distortion -> gain -> master
+    shaper = makeShaper();
+    musicGain = ctx.createGain();
+    musicGain.gain.value = 0.9;
+    shaper.connect(musicGain);
+    musicGain.connect(master);
+
+    sfxGain = ctx.createGain();
+    sfxGain.gain.value = 0.7;
+    sfxGain.connect(master);
+
+    noiseBuf = makeNoiseBuffer();
+    return true;
+  }
+
+  function kick(t) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(1.0, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g);
+    g.connect(musicGain);
+    o.start(t);
+    o.stop(t + 0.2);
+  }
+
+  function snare(t) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 1200;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.7, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(musicGain);
+    src.start(t);
+    src.stop(t + 0.2);
+    // snare body
+    const o = ctx.createOscillator();
+    o.type = "triangle";
+    o.frequency.value = 180;
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.3, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    o.connect(og);
+    og.connect(musicGain);
+    o.start(t);
+    o.stop(t + 0.12);
+  }
+
+  function hat(t, open) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 6000;
+    const g = ctx.createGain();
+    const dur = open ? 0.12 : 0.04;
+    g.gain.setValueAtTime(open ? 0.35 : 0.3, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(musicGain);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  }
+
+  function bass(t, freq) {
+    if (!freq) return;
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.value = freq;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    o.connect(g);
+    g.connect(shaper);
+    o.start(t);
+    o.stop(t + 0.24);
+  }
+
+  function chordStab(t, root) {
+    // two notes (root + octave) through distortion, short and staccato
+    for (const semi of CHORD_SEMIS) {
+      const f = root * Math.pow(2, semi / 12);
+      const o = ctx.createOscillator();
+      o.type = "square";
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      o.connect(g);
+      g.connect(shaper);
+      o.start(t);
+      o.stop(t + 0.16);
+    }
+  }
+
+  function schedule16th(step, t) {
+    const bar = Math.floor(step / 16) % 4;
+    const pos = step % 16;
+    // Kick on 0, 4, 8, 12 (the "four-on-the-floor" punk pulse)
+    if (pos % 4 === 0) kick(t);
+    // Snare on 4 and 12 (backbeat)
+    if (pos === 4 || pos === 12) snare(t);
+    // Hats on every 8th, open hat on the "and" of 4
+    if (pos % 2 === 0) hat(t, pos === 14);
+    // Bass every 16th following the pattern
+    const bassFreq = BASS[(step % 64)];
+    if (pos % 2 === 0) bass(t, bassFreq);
+    // Chord stab on each beat
+    if (pos % 4 === 0) chordStab(t, CHORDS[bar]);
+  }
+
+  function scheduler() {
+    if (!running || !ctx) return;
+    const lookahead = 0.1; // seconds
+    const secondsPer16th = 60 / bpm / 4;
+    while (nextNoteTime < ctx.currentTime + lookahead) {
+      schedule16th(current16th % 64, nextNoteTime);
+      nextNoteTime += secondsPer16th;
+      current16th++;
+    }
+    schedulerTimer = setTimeout(scheduler, 25);
+  }
+  let schedulerTimer = null;
+
+  /* ------------------------------------------------------------ public api */
+  function start() {
+    if (!ensureContext()) return;
+    if (ctx.state === "suspended") ctx.resume().catch(function () {});
+    if (started) return;
+    started = true;
+    if (schedulerTimer) clearTimeout(schedulerTimer);
+    nextNoteTime = ctx.currentTime + 0.06;
+    current16th = 0;
+    running = true;
+    playing = true;
+    schedulerTimer = setTimeout(scheduler, 25);
+  }
+
+  function stop() {
+    running = false;
+    playing = false;
+    if (schedulerTimer) {
+      clearTimeout(schedulerTimer);
+      schedulerTimer = null;
+    }
+  }
+
+  function setMuted(m) {
+    muted = !!m;
+    if (master) master.gain.value = muted ? 0 : 0.5;
+  }
+
+  function isMuted() {
+    return muted;
+  }
+  function isPlaying() {
+    return playing;
+  }
+
+  // A tiny UI/impact blip for feedback (muted with the rest).
+  function blip(freq, dur, type) {
+    if (!ctx || !sfxGain || muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = type || "square";
+    o.frequency.value = freq || 880;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.25, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (dur || 0.1));
+    o.connect(g);
+    g.connect(sfxGain);
+    o.start(t);
+    o.stop(t + (dur || 0.1) + 0.02);
+  }
+
+  window.AntifaAudio = {
+    start,
+    stop,
+    setMuted,
+    isMuted,
+    isPlaying,
+    blip,
+    ensureContext,
+  };
+})();

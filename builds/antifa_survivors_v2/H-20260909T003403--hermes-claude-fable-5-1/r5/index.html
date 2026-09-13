@@ -1,0 +1,2087 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Antifa Survivors</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23111'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23e02020'/%3E%3C/svg%3E">
+<style>
+  html, body { margin:0; padding:0; width:100%; height:100%; background:#101014; overflow:hidden;
+    touch-action:none; overscroll-behavior:none; -webkit-user-select:none; user-select:none;
+    -webkit-touch-callout:none; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #game { display:block; position:fixed; left:0; top:0; width:100vw; height:100vh; touch-action:none; }
+  #title { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color:#eee; background:rgba(8,8,12,0.88); z-index:10; text-align:center; padding:24px; }
+  #title h1 { font-size:42px; margin:0 0 6px; letter-spacing:2px; color:#fff; }
+  #title h1 span { color:#e02020; }
+  #title p { margin:6px 0; color:#bbb; font-size:15px; max-width:420px; }
+  #title button { margin-top:18px; font-size:20px; padding:14px 38px; background:#e02020; color:#fff; border:0;
+    border-radius:8px; cursor:pointer; font-weight:700; letter-spacing:1px; }
+  #title.hidden { display:none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="title">
+  <h1>ANTIFA <span>SURVIVORS</span></h1>
+  <p>Round 5 — passives and evolutions. Six passive items from level-ups; elites drop chests. Max a weapon, hold its passive, open a chest: it evolves. Weapons fire on their own; collect XP, pick upgrades, keep moving.</p>
+  <p>WASD / arrows on desktop. Drag anywhere on touch. Tap a card or press 1/2/3 to choose an upgrade.</p>
+  <button id="startBtn">START</button>
+</div>
+<script>
+'use strict';
+// ============================================================================
+// Antifa Survivors — round 4: bystanders, the Nipster hiding among them, and the
+// ally-side weapons (Solidarity bloc / Sound system / Flyer drop / Flare)
+// ============================================================================
+const AUTOPLAY = false; // default; ?autoplay=1 / ?autoplay=0 override at runtime
+
+// ----------------------------------------------------------------------------
+// DATA: everything gameplay-relevant is declared here and consumed by generic
+// systems. Later rounds add rows, not code paths. All per-level arrays are
+// indexed by level-1 (levels 1..8).
+// ----------------------------------------------------------------------------
+const WEAPONS = [
+  {
+    id: 'bat', name: 'Baseball bat', family: 'melee_arc', starting: true, maxLevel: 8, weight: 10,
+    desc: 'Melee arc in the facing direction. Knockback.',
+    damage:    [24, 30, 36, 44, 52, 62, 74, 90],
+    cooldown:  [0.75, 0.70, 0.65, 0.60, 0.55, 0.50, 0.45, 0.40],
+    range:     [70, 74, 78, 84, 90, 96, 102, 110],
+    arc:       [1.9, 1.9, 2.1, 2.1, 2.3, 2.3, 2.5, 2.7],   // radians total
+    knockback: [220, 230, 240, 260, 280, 300, 320, 360],
+    color: '#d8b070',
+  },
+  {
+    id: 'brick', name: 'Brick', family: 'projectile', maxLevel: 8, weight: 12,
+    desc: 'Thrown at the nearest enemy. Reliable.',
+    damage:    [16, 20, 24, 30, 36, 42, 50, 60],
+    cooldown:  [1.10, 1.00, 0.95, 0.85, 0.80, 0.70, 0.62, 0.55],
+    amount:    [1, 1, 2, 2, 2, 3, 3, 4],
+    speed:     [340, 350, 360, 380, 400, 420, 440, 470],
+    pierce:    [1, 1, 1, 2, 2, 2, 3, 3],
+    range:     [420, 420, 440, 460, 480, 500, 520, 560],
+    knockback: [120, 120, 130, 140, 150, 160, 170, 190],
+    color: '#b5533a',
+  },
+  {
+    id: 'molotov', name: 'Molotov cocktail', family: 'thrown_zone', maxLevel: 8, weight: 11,
+    desc: 'Lobbed in an arc; shatters into a burning pool.',
+    damage:    [7, 8, 10, 12, 14, 17, 20, 24],     // per tick (4 ticks/s)
+    cooldown:  [2.6, 2.4, 2.2, 2.0, 1.9, 1.7, 1.5, 1.3],
+    amount:    [1, 1, 1, 2, 2, 2, 3, 3],
+    area:      [42, 46, 50, 54, 58, 64, 70, 78],    // pool radius
+    duration:  [2.5, 2.7, 2.9, 3.1, 3.3, 3.6, 3.9, 4.3],
+    range:     [260, 270, 280, 290, 300, 320, 340, 360],
+    color: '#ff8c1a',
+  },
+  {
+    id: 'chain', name: 'Chain', family: 'boomerang', maxLevel: 8, weight: 10,
+    desc: 'Thrown out and returns, piercing everything both ways.',
+    damage:    [14, 17, 20, 24, 28, 34, 40, 48],
+    cooldown:  [1.8, 1.7, 1.6, 1.5, 1.4, 1.25, 1.1, 0.95],
+    amount:    [1, 1, 1, 2, 2, 2, 3, 3],
+    speed:     [380, 390, 400, 420, 440, 460, 480, 520],
+    range:     [220, 235, 250, 265, 280, 300, 320, 350],
+    knockback: [90, 95, 100, 110, 120, 130, 140, 160],
+    color: '#a0a4b0',
+  },
+  {
+    id: 'banner', name: 'Banner', family: 'orbit', maxLevel: 8, weight: 10,
+    desc: 'Orbits you, sweeping enemies back. Defensive.',
+    damage:    [12, 15, 18, 22, 26, 31, 37, 45],
+    cooldown:  [0.45, 0.42, 0.40, 0.38, 0.35, 0.32, 0.30, 0.27],  // per-enemy re-hit interval
+    amount:    [1, 1, 1, 2, 2, 2, 3, 3],
+    area:      [58, 62, 66, 70, 76, 82, 88, 96],    // orbit radius
+    speed:     [2.4, 2.5, 2.6, 2.8, 3.0, 3.2, 3.4, 3.7], // radians / s
+    knockback: [260, 270, 280, 300, 320, 340, 360, 400],
+    color: '#e02020',
+  },
+  {
+    id: 'megaphone', name: 'Megaphone', family: 'aura', maxLevel: 8, weight: 10,
+    desc: 'Constant damaging aura. Repels and staggers.',
+    damage:    [4, 5, 6, 7, 9, 11, 13, 16],        // per tick
+    cooldown:  [0.5, 0.48, 0.46, 0.44, 0.42, 0.40, 0.37, 0.34],  // tick rate
+    area:      [56, 60, 64, 70, 76, 82, 90, 100],
+    knockback: [28, 30, 32, 36, 40, 44, 48, 56],   // constant repel px/s
+    stagger:   [0.3, 0.32, 0.34, 0.36, 0.4, 0.44, 0.48, 0.55], // slow seconds applied per tick
+    color: '#ffd040',
+  },
+  {
+    id: 'paint', name: 'Paint bomb', family: 'random_zone', maxLevel: 8, weight: 9,
+    desc: 'Splatter zones at random nearby spots. Slows and blinds.',
+    damage:    [2, 3, 3, 4, 5, 6, 7, 9],           // per tick, minor
+    cooldown:  [3.2, 3.0, 2.8, 2.6, 2.4, 2.2, 2.0, 1.7],
+    amount:    [1, 1, 2, 2, 2, 3, 3, 4],
+    area:      [44, 48, 52, 56, 62, 68, 74, 82],
+    duration:  [3.0, 3.2, 3.4, 3.6, 3.9, 4.2, 4.6, 5.0],
+    range:     [150, 160, 170, 180, 190, 200, 220, 240],
+    color: '#ff40c0',
+  },
+  {
+    id: 'smoke', name: 'Smoke grenade', family: 'self_zone', maxLevel: 8, weight: 8,
+    desc: 'Defensive smoke around you. Enemies inside lose targeting.',
+    damage:    [0, 0, 0, 0, 0, 0, 0, 0],
+    cooldown:  [7.0, 6.6, 6.2, 5.8, 5.4, 5.0, 4.6, 4.0],
+    area:      [70, 76, 82, 88, 96, 104, 114, 126],
+    duration:  [3.0, 3.2, 3.4, 3.7, 4.0, 4.3, 4.7, 5.2],
+    color: '#b0b8c0',
+  },
+  {
+    id: 'flare', name: 'Flare', family: 'strike', maxLevel: 8, weight: 9,
+    desc: 'Strikes random enemies anywhere on screen.',
+    damage:    [30, 36, 44, 52, 62, 74, 88, 105],
+    cooldown:  [2.2, 2.0, 1.85, 1.7, 1.55, 1.4, 1.25, 1.1],
+    amount:    [1, 2, 2, 3, 3, 4, 4, 5],
+    area:      [26, 28, 30, 32, 34, 36, 40, 44],    // splash radius around each strike
+    color: '#ff3040',
+  },
+  {
+    id: 'sound', name: 'Sound system', family: 'cd_aura', maxLevel: 8, weight: 8,
+    desc: 'Radius aura: faster cooldowns for you and any allies inside it.',
+    damage:    [0, 0, 0, 0, 0, 0, 0, 0],
+    cooldown:  [1, 1, 1, 1, 1, 1, 1, 1],
+    area:      [90, 100, 110, 120, 135, 150, 165, 185],
+    cdr:       [0.10, 0.13, 0.16, 0.19, 0.22, 0.26, 0.30, 0.35], // cooldown reduction fraction
+    color: '#40e0d0',
+  },
+  {
+    id: 'bloc', name: 'Solidarity bloc', family: 'summon', maxLevel: 8, weight: 11,
+    desc: 'Summons allies that fight on their own. Stronger the more of them stand.',
+    damage:    [10, 12, 14, 17, 20, 24, 28, 34],    // per ally hit
+    cooldown:  [4.0, 3.8, 3.6, 3.3, 3.0, 2.7, 2.4, 2.0],
+    amount:    [1, 1, 2, 2, 2, 3, 3, 4],            // summoned per cast
+    max:       [2, 3, 4, 5, 6, 7, 8, 10],           // alive cap from this weapon
+    duration:  [10, 11, 12, 13, 14, 16, 18, 20],    // ally lifetime (s)
+    hp:        [40, 46, 52, 60, 70, 80, 95, 110],
+    atkRate:   [0.7, 0.68, 0.66, 0.62, 0.58, 0.54, 0.5, 0.45],
+    knockback: [120, 125, 130, 140, 150, 160, 175, 190],
+    speed: 165,
+    color: '#e02020',
+  },
+  {
+    id: 'flyer', name: 'Flyer drop', family: 'proc', maxLevel: 8, weight: 8,
+    desc: 'Low chance to convert a weak enemy into an ally.',
+    damage:    [0, 0, 0, 0, 0, 0, 0, 0],
+    cooldown:  [1.6, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.85],   // roll interval
+    chance:    [0.12, 0.15, 0.18, 0.22, 0.26, 0.30, 0.35, 0.42],
+    range:     [200, 210, 220, 230, 245, 260, 280, 300],
+    maxHp:     [22, 26, 30, 34, 40, 48, 56, 70],    // base hp at or below which an enemy counts as weak
+    color: '#f0e0b0',
+  },
+];
+// ----------------------------------------------------------------------------
+// PASSIVES: each level adds `mod` once; computeMods() folds them into p.mods,
+// and wstat() applies p.mods to weapon stats by key. No weapon code knows
+// about any specific passive.
+// ----------------------------------------------------------------------------
+const PASSIVES = [
+  { id: 'toecaps',    name: 'Steel toecaps',   desc: '+10% damage per level.',                              maxLevel: 5, weight: 10, color: '#c8ccd4', mod: { dmg: 0.10 } },
+  { id: 'shoes',      name: 'Running shoes',   desc: '+8% move speed per level.',                           maxLevel: 5, weight: 9,  color: '#60d060', mod: { speed: 0.08 } },
+  { id: 'mask',       name: 'Black bloc mask', desc: '+1 armour; enemies far away acquire you 10% slower.', maxLevel: 5, weight: 9,  color: '#8890a0', mod: { armor: 1, acquire: 0.10 } },
+  { id: 'affinity',   name: 'Affinity group',  desc: '+1 projectile / banner / ally per cast.',             maxLevel: 2, weight: 9,  color: '#ff8080', mod: { amount: 1 } },
+  { id: 'adrenaline', name: 'Adrenaline',      desc: '-7% cooldown per level.',                             maxLevel: 5, weight: 10, color: '#ffb040', mod: { cd: 0.07 } },
+  { id: 'spray',      name: 'Spray paint',     desc: '+12% area (and melee reach) per level.',              maxLevel: 5, weight: 9,  color: '#ff40c0', mod: { area: 0.12 } },
+];
+const PASSIVE_BY_ID = Object.fromEntries(PASSIVES.map(p => [p.id, p]));
+
+// ----------------------------------------------------------------------------
+// EVOLVED WEAPONS: single-level replacements. Same family code as the base
+// (or a new family), different numbers and flags. Never offered on level-up.
+// ----------------------------------------------------------------------------
+const EVOLVED_WEAPONS = [
+  { id: 'sweep', name: 'Sweep', family: 'melee_arc', evolved: true, maxLevel: 1, weight: 0,
+    desc: 'Wide arc that stuns everything it touches.',
+    damage: [130], cooldown: [0.62], range: [125], arc: [4.6], knockback: [420], stun: [1.1], color: '#ffe0a0' },
+  { id: 'firewall', name: 'Firewall', family: 'thrown_line', evolved: true, maxLevel: 1, weight: 0,
+    desc: 'A burning line across the street instead of a pool.',
+    damage: [16], cooldown: [2.4], amount: [1], area: [30], length: [240], duration: [4.5], range: [320], color: '#ff6a10' },
+  { id: 'formation', name: 'Bloc formation', family: 'orbit', evolved: true, maxLevel: 1, weight: 0,
+    desc: 'Several banners orbit at once, a moving wall.',
+    damage: [42], cooldown: [0.28], amount: [5], area: [96], speed: [3.4], knockback: [400], color: '#ff3030' },
+  { id: 'cannon', name: 'Sound cannon', family: 'aura', evolved: true, maxLevel: 1, weight: 0,
+    desc: 'Much larger aura; hard stagger.',
+    damage: [18], cooldown: [0.38], area: [200], knockback: [110], stagger: [1.4], stun: [0.3], color: '#ffe860' },
+  { id: 'mass', name: 'Mass mobilisation', family: 'summon', evolved: true, maxLevel: 1, weight: 0, permanent: true,
+    desc: 'Allies stop expiring. The bloc keeps growing.',
+    damage: [38], cooldown: [2.2], amount: [3], max: [10], duration: [9999], hp: [150], atkRate: [0.45], knockback: [200], speed: 175, color: '#e02020' },
+];
+const WEAPON_BY_ID = Object.fromEntries(WEAPONS.concat(EVOLVED_WEAPONS).map(w => [w.id, w]));
+// recipes: maxed base weapon + held passive + open a chest -> evolved weapon
+const EVOLUTIONS = [
+  { base: 'bat',       passive: 'toecaps',    into: 'sweep' },
+  { base: 'molotov',   passive: 'spray',      into: 'firewall' },
+  { base: 'banner',    passive: 'affinity',   into: 'formation' },
+  { base: 'megaphone', passive: 'adrenaline', into: 'cannon' },
+  { base: 'bloc',      passive: 'mask',       into: 'mass' },
+];
+// elites: a periodic oversized enemy that drops a chest on death
+const ELITE_DEF = { first: 12, interval: 18, hpMul: 4, dmgMul: 1.3, sizeMul: 1.35, xpMul: 4, speedMul: 0.9, pool: ['goon', 'torch', 'prop', 'suit'], maxChests: 6 };
+const CHEST_DEF = { radius: 12, xpBonus: lvl => 8 + lvl * 3, heal: 25 };
+
+// ally-system constants (shared by summons and converts)
+const ALLY_CAP = 14;              // hard cap on allies alive
+const ALLY_SCALE = 0.12;          // +damage per additional living ally
+const ALLY_CONVERT_LIFE = 20;     // seconds a converted enemy fights for us
+const ALLY_LEASH = 260;           // allies only engage targets while within this distance of the player
+
+const ENEMIES = [
+  {
+    id: 'goon', name: 'Skinhead goon', behavior: 'chaser', sprite: 'goon', spawn: { mode: 'single' },
+    hp: 18, speed: 78, damage: 8, radius: 11, xp: 1, mass: 1,
+    color: '#2a4fd0', skin: '#e8c2a0', accent: '#111',
+  },
+  {
+    id: 'torch', name: 'Torchbearer', behavior: 'formation', sprite: 'torch', spawn: { mode: 'formation', count: 5, spacing: 26 },
+    hp: 46, speed: 42, damage: 12, radius: 12, xp: 3, mass: 2,
+    color: '#1d3aa8', skin: '#e2bd9c', accent: '#ffb030',
+  },
+  {
+    id: 'troll', name: 'Troll', behavior: 'jitter', sprite: 'troll', spawn: { mode: 'swarm', count: 8, spread: 40 },
+    hp: 7, speed: 118, damage: 4, radius: 7, xp: 1, mass: 0.4,
+    color: '#3f66e0', skin: '#c9e8c0', accent: '#222',
+  },
+  {
+    id: 'suit', name: 'Suit', behavior: 'support', sprite: 'suit', spawn: { mode: 'single' },
+    hp: 120, speed: 50, damage: 0, radius: 12, xp: 5, mass: 2.5,
+    holdDist: 150, buffRadius: 95, buff: { speed: 1.3, damage: 1.3 },
+    color: '#1a3a9a', skin: '#e8c8a8', accent: '#e02020',
+  },
+  {
+    id: 'prop', name: 'Propagandist', behavior: 'ranged', sprite: 'prop', spawn: { mode: 'single' },
+    hp: 30, speed: 62, damage: 6, radius: 11, xp: 3, mass: 1,
+    holdDist: 210, fleeDist: 140, shotCd: 2.4, shot: { speed: 210, dmg: 7, debuff: 2.2, life: 3 },
+    color: '#2f55cc', skin: '#eac4a4', accent: '#f4f4f4',
+  },
+  {
+    id: 'kettle', name: 'Kettle', behavior: 'kettle', sprite: 'kettle', solid: true,
+    spawn: { mode: 'arc', count: 7, dist: 190, span: 2.2 },
+    hp: 70, speed: 14, damage: 3, radius: 13, xp: 2, mass: 6,
+    color: '#20408a', skin: '#d8d8e0', accent: '#f0f0f0',
+  },
+  {
+    // spawns DISGUISED as a bystander (see spawnDisguised); becomes this hostile entity only when it acts
+    id: 'nipster', name: 'Nipster', behavior: 'nipster', sprite: 'nipster', spawn: { mode: 'disguised' },
+    hp: 36, speed: 140, damage: 9, radius: 11, xp: 6, mass: 1,
+    revealDist: 75, convertRadius: 70, convertTime: 1.8, convertCd: 2.5, patience: 16,
+    color: '#2a4fd0', skin: '#e8c2a0', accent: '#2a4fd0',
+  },
+  {
+    // a bystander turned by a nipster; never spawns from the wave table
+    id: 'recruit', name: 'Recruited bystander', behavior: 'chaser', sprite: 'recruit', spawn: { mode: 'none' },
+    hp: 20, speed: 88, damage: 6, radius: 10, xp: 1, mass: 1,
+    color: '#2a4fd0', skin: '#e8c2a0', accent: '#2a4fd0',
+  },
+];
+const ENEMY_BY_ID = Object.fromEntries(ENEMIES.map(e => [e.id, e]));
+
+// Neutral crowd. Not hostile, not targetable; the Nipster hides in it.
+const BYSTANDER_DEF = {
+  speed: 40, radius: 10, maxAlive: 24, spawnInterval: 2.2, groupMin: 2, groupMax: 4, idleMin: 1.0, idleMax: 3.0, initialGroups: 3,
+  palette: [ { top: '#5a6b4a', pants: '#3a3a44' }, { top: '#8a6a4a', pants: '#2e3440' }, { top: '#b89a3a', pants: '#4a4a52' },
+             { top: '#6a6a72', pants: '#2c2c34' }, { top: '#8a4a5a', pants: '#3a3a44' }, { top: '#4a7a7a', pants: '#3a3040' } ],
+  hair: ['#2a1a10', '#6a4a2a', '#c8a060', '#101010', '#8a8a8a', '#a03030'],
+};
+
+// Wave table: time thresholds -> spawn parameters + weighted enemy mix.
+const WAVES = [
+  { t: 0,   interval: 1.10, count: 1, maxAlive: 14, mix: { goon: 10 } },
+  { t: 18,  interval: 0.95, count: 2, maxAlive: 22, mix: { goon: 10, troll: 2 } },
+  { t: 40,  interval: 0.80, count: 2, maxAlive: 32, mix: { goon: 10, troll: 3, torch: 2, prop: 2, nipster: 1 } },
+  { t: 70,  interval: 0.65, count: 3, maxAlive: 44, mix: { goon: 10, troll: 4, torch: 3, prop: 2, suit: 1, nipster: 1 } },
+  { t: 105, interval: 0.55, count: 3, maxAlive: 56, mix: { goon: 10, troll: 5, torch: 4, prop: 3, suit: 1, kettle: 1, nipster: 1 } },
+  { t: 145, interval: 0.46, count: 4, maxAlive: 68, mix: { goon: 10, troll: 6, torch: 5, prop: 3, suit: 2, kettle: 1, nipster: 1 } },
+  { t: 195, interval: 0.40, count: 5, maxAlive: 80, mix: { goon: 10, troll: 6, torch: 6, prop: 4, suit: 2, kettle: 1, nipster: 1 } },
+];
+// how long a spawned kettle wall must wait before another can appear (keeps the ring readable)
+const KETTLE_MIN_GAP = 22;
+
+const PLAYER_DEF = { maxHp: 100, speed: 150, radius: 12, regen: 0.6, iframes: 0.35, magnet: 80 };
+const XP_CURVE = lvl => Math.floor(5 + lvl * 3 + lvl * lvl * 0.55); // xp needed to go from lvl -> lvl+1
+const XP_GEM_TIERS = [ { min: 1, c: '#4a9cff' }, { min: 3, c: '#40e080' }, { min: 8, c: '#ff5050' } ];
+// Non-weapon level-up options used when no weapon option is available (e.g. everything maxed)
+const FALLBACK_UPGRADES = [
+  { id: 'heal', name: 'First aid', desc: 'Restore 40 HP and +10 max HP', weight: 3,
+    apply: p => { p.maxHp += 10; p.hp = Math.min(p.maxHp, p.hp + 40); } },
+];
+
+// ----------------------------------------------------------------------------
+// Runtime setup
+// ----------------------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const apParam = params.get('autoplay');
+let autoplay = apParam === null ? AUTOPLAY : (apParam === '1' || apParam === 'true');
+const autoStart = apParam !== null;
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ----------------------------------------------------------------------------
+// Input: keyboard + free touch joystick, combined into one vector each frame
+// ----------------------------------------------------------------------------
+const keys = Object.create(null);
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  if (G.levelUp) {
+    const idx = { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 }[e.code];
+    if (idx !== undefined) chooseUpgrade(idx);
+  }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+const joy = { active: false, id: null, bx: 0, by: 0, kx: 0, ky: 0, radius: 48 };
+function joyStart(id, x, y) {
+  if (G.levelUp) { const i = cardHit(x, y); if (i >= 0) { chooseUpgrade(i); return; } }
+  joy.active = true; joy.id = id; joy.bx = x; joy.by = y; joy.kx = x; joy.ky = y;
+}
+function joyMove(x, y) {
+  let dx = x - joy.bx, dy = y - joy.by;
+  const d = Math.hypot(dx, dy);
+  if (d > joy.radius) { // drag the base along so long swipes keep working
+    const k = joy.radius / d;
+    joy.bx = x - dx * k; joy.by = y - dy * k;
+    dx = x - joy.bx; dy = y - joy.by;
+  }
+  joy.kx = joy.bx + dx; joy.ky = joy.by + dy;
+}
+function joyEnd() { joy.active = false; joy.id = null; }
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (!joy.active) { const t = e.changedTouches[0]; joyStart(t.identifier, t.clientX, t.clientY); }
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === joy.id) joyMove(t.clientX, t.clientY);
+}, { passive: false });
+const touchEnd = e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joy.id) joyEnd(); };
+canvas.addEventListener('touchend', touchEnd, { passive: false });
+canvas.addEventListener('touchcancel', touchEnd, { passive: false });
+// Mouse drag behaves like a finger too (desktop testing, hybrid devices)
+canvas.addEventListener('mousedown', e => { if (e.button === 0) joyStart('mouse', e.clientX, e.clientY); });
+window.addEventListener('mousemove', e => { if (joy.active && joy.id === 'mouse') joyMove(e.clientX, e.clientY); });
+window.addEventListener('mouseup', () => { if (joy.id === 'mouse') joyEnd(); });
+// Pointer events cover browsers that synthesise touch as pointer only
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && !joy.active) joyStart('p' + e.pointerId, e.clientX, e.clientY);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' && joy.id === 'p' + e.pointerId) joyMove(e.clientX, e.clientY);
+});
+const pEnd = e => { if (joy.id === 'p' + e.pointerId) joyEnd(); };
+canvas.addEventListener('pointerup', pEnd); canvas.addEventListener('pointercancel', pEnd);
+
+function readInput() {
+  let x = 0, y = 0;
+  if (joy.active) {
+    x = (joy.kx - joy.bx) / joy.radius; y = (joy.ky - joy.by) / joy.radius;
+    const d = Math.hypot(x, y);
+    if (d > 1) { x /= d; y /= d; }
+    if (d > 0.08) return { x, y };
+  }
+  if (keys.KeyA || keys.ArrowLeft) x -= 1;
+  if (keys.KeyD || keys.ArrowRight) x += 1;
+  if (keys.KeyW || keys.ArrowUp) y -= 1;
+  if (keys.KeyS || keys.ArrowDown) y += 1;
+  const d = Math.hypot(x, y);
+  if (d > 1) { x /= d; y /= d; }
+  return { x, y };
+}
+
+// ----------------------------------------------------------------------------
+// Game state
+// ----------------------------------------------------------------------------
+const G = {
+  running: false, alive: true, ended: false,
+  elapsed: 0, kills: 0, level: 1, xp: 0, xpNext: XP_CURVE(1), levelUps: 0,
+  player: null, enemies: [], projectiles: [], eprojectiles: [], zones: [], gems: [], effects: [], texts: [],
+  bystanders: [], allies: [], byTimer: 0, nipHidden: 0, nipRevealed: 0,
+  chests: [], evolutions: [], eliteTimer: 0, elitesSpawned: 0, chestsOpened: 0,
+  levelUp: null, // { options: [...], t: seconds open }
+  spawnTimer: 0, waveIdx: 0, spawnedTotal: 0, frame: 0, lastKettle: -999,
+  cam: { x: 0, y: 0 }, shake: 0,
+  fps: 60, fpsAcc: 0, fpsFrames: 0,
+};
+let rng = mulberry32(0x5eed);
+function mulberry32(a) { return function() { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rand = (a, b) => a + rng() * (b - a);
+function weightedPick(items, wfn) {
+  let total = 0; for (const it of items) total += wfn(it);
+  let r = rng() * total;
+  for (const it of items) { r -= wfn(it); if (r <= 0) return it; }
+  return items[items.length - 1];
+}
+
+function makeWeapon(def) {
+  return { def, level: 1, cd: 0, anim: 0, angle: 0 };
+}
+function makePlayer() {
+  return {
+    x: 0, y: 0, vx: 0, vy: 0, hp: PLAYER_DEF.maxHp, maxHp: PLAYER_DEF.maxHp,
+    speed: PLAYER_DEF.speed, radius: PLAYER_DEF.radius, facing: 0, moving: false,
+    hurt: 0, weapons: WEAPONS.filter(w => w.starting).map(makeWeapon), step: 0, slowT: 0, cdRate: 1,
+    passives: [], mods: { dmg: 0, speed: 0, armor: 0, acquire: 0, amount: 0, cd: 0, area: 0 },
+  };
+}
+// fold owned passives into one modifier table (called whenever the inventory changes)
+function computeMods(p) {
+  const m = { dmg: 0, speed: 0, armor: 0, acquire: 0, amount: 0, cd: 0, area: 0 };
+  for (const ps of p.passives) for (const k in ps.def.mod) m[k] = (m[k] || 0) + ps.def.mod[k] * ps.level;
+  p.mods = m;
+  p.speed = PLAYER_DEF.speed * (1 + m.speed);
+}
+function startRun() {
+  rng = mulberry32((Date.now() & 0xffff) | 1);
+  G.running = true; G.alive = true; G.ended = false; G.elapsed = 0; G.kills = 0;
+  G.level = 1; G.xp = 0; G.xpNext = XP_CURVE(1); G.levelUps = 0; G.levelUp = null; G.pendingLevelUps = 0;
+  G.player = makePlayer(); G.enemies.length = 0; G.effects.length = 0; G.texts.length = 0;
+  G.projectiles.length = 0; G.eprojectiles.length = 0; G.zones.length = 0; G.gems.length = 0;
+  G.spawnTimer = 0.5; G.waveIdx = 0; G.spawnedTotal = 0; G.shake = 0; G.frame = 0; G.lastKettle = -999;
+  G.bystanders.length = 0; G.allies.length = 0; G.byTimer = 1.5; G.nipHidden = 0; G.nipRevealed = 0;
+  G.chests.length = 0; G.evolutions.length = 0; G.eliteTimer = ELITE_DEF.first; G.elitesSpawned = 0; G.chestsOpened = 0;
+  G.cam.x = 0; G.cam.y = 0;
+  for (let i = 0; i < BYSTANDER_DEF.initialGroups; i++) spawnBystanderGroup(null, true);
+  document.getElementById('title').classList.add('hidden');
+}
+
+// ----------------------------------------------------------------------------
+// Weapon stats / helpers
+// ----------------------------------------------------------------------------
+// stat lookup by level, then the passive modifier table is applied by stat key
+const STAT_MODS = {
+  damage:   (v, m) => v * (1 + m.dmg),
+  cooldown: (v, m, w) => (w.def.family === 'orbit' ? v : v * Math.max(0.3, 1 - m.cd)),
+  amount:   (v, m) => (v > 0 ? v + m.amount : v),
+  area:     (v, m) => v * (1 + m.area),
+  length:   (v, m) => v * (1 + m.area),
+  range:    (v, m, w) => (w.def.family === 'melee_arc' ? v * (1 + m.area * 0.5) : v),
+};
+function wstat(w, key) {
+  const arr = w.def[key]; if (arr === undefined) return 0;
+  let v = Array.isArray(arr) ? arr[Math.min(w.level, arr.length) - 1] : arr;
+  const f = STAT_MODS[key]; const p = G.player;
+  if (f && p && p.mods) v = f(v, p.mods, w);
+  return v;
+}
+function angDiff(a, b) { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; }
+function nearestEnemy(x, y, maxD) {
+  let best = null, bd = maxD === undefined ? 1e9 : maxD;
+  for (const e of G.enemies) { if (e.dead) continue; const d = Math.hypot(e.x - x, e.y - y); if (d < bd) { bd = d; best = e; } }
+  return best;
+}
+function enemiesWithin(x, y, r) {
+  const out = []; for (const e of G.enemies) { if (e.dead) continue; if (Math.hypot(e.x - x, e.y - y) <= r) out.push(e); } return out;
+}
+
+// ----------------------------------------------------------------------------
+// Spawning (generic: def.spawn.mode decides the formation)
+// ----------------------------------------------------------------------------
+function currentWave() {
+  while (G.waveIdx + 1 < WAVES.length && G.elapsed >= WAVES[G.waveIdx + 1].t) G.waveIdx++;
+  return WAVES[G.waveIdx];
+}
+function spawnEnemy(def, x, y, extra) {
+  const scale = 1 + G.elapsed / 240; // slow HP ramp so late waves stay dangerous
+  const e = {
+    def, x, y, vx: 0, vy: 0, hp: def.hp * scale, maxHp: def.hp * scale,
+    radius: def.radius, speed: def.speed * rand(0.9, 1.15), hurt: 0, kb: 0, kbx: 0, kby: 0,
+    hitCd: 0, step: rand(0, 6.28), dead: false, burnTick: 0, slow: 0, blind: 0, smoke: 0, buff: 0, shotCd: rand(0.5, 2), stun: 0, acq: 1,
+    wanderA: rand(0, 6.28),
+  };
+  if (extra) Object.assign(e, extra);
+  G.enemies.push(e);
+  G.spawnedTotal++;
+  return e;
+}
+function spawnPointAround(p, jitter) {
+  const R = Math.hypot(W, H) * 0.55 + 40; const a = rand(0, Math.PI * 2);
+  return { x: p.x + Math.cos(a) * R + rand(-jitter, jitter), y: p.y + Math.sin(a) * R + rand(-jitter, jitter), a };
+}
+function spawnGroup(def) {
+  const p = G.player; const sp = def.spawn || { mode: 'single' };
+  if (sp.mode === 'swarm') {
+    const c = spawnPointAround(p, 20);
+    for (let i = 0; i < sp.count; i++) spawnEnemy(def, c.x + rand(-sp.spread, sp.spread), c.y + rand(-sp.spread, sp.spread));
+  } else if (sp.mode === 'formation') {
+    const c = spawnPointAround(p, 0);
+    // a rank perpendicular to the direction toward the player
+    const toward = Math.atan2(p.y - c.y, p.x - c.x); const px = Math.cos(toward + Math.PI / 2), py = Math.sin(toward + Math.PI / 2);
+    const group = { x: c.x, y: c.y, speed: def.speed, frame: -1, n: sp.count };
+    for (let i = 0; i < sp.count; i++) {
+      const off = (i - (sp.count - 1) / 2) * sp.spacing;
+      spawnEnemy(def, c.x + px * off, c.y + py * off, { group, ox: px * off, oy: py * off, speed: def.speed });
+    }
+  } else if (sp.mode === 'disguised') {
+    spawnDisguised(def);
+  } else if (sp.mode === 'none') {
+    return;
+  } else if (sp.mode === 'arc') {
+    // kettle: a wall of segments on an arc around the player, closer than the usual spawn ring
+    if (G.elapsed - G.lastKettle < KETTLE_MIN_GAP) { spawnGroup(ENEMY_BY_ID.goon); return; }
+    G.lastKettle = G.elapsed;
+    const base = rand(0, Math.PI * 2);
+    for (let i = 0; i < sp.count; i++) {
+      const a = base + (i - (sp.count - 1) / 2) * (sp.span / (sp.count - 1));
+      spawnEnemy(def, p.x + Math.cos(a) * sp.dist, p.y + Math.sin(a) * sp.dist, { speed: def.speed });
+    }
+  } else {
+    const c = spawnPointAround(p, 30); spawnEnemy(def, c.x, c.y);
+  }
+}
+function spawnWave(wave) {
+  const ids = Object.keys(wave.mix);
+  for (let i = 0; i < wave.count; i++) {
+    const id = weightedPick(ids, k => wave.mix[k]);
+    spawnGroup(ENEMY_BY_ID[id]);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// XP gems
+// ----------------------------------------------------------------------------
+function dropGem(x, y, value) {
+  // merge into a nearby gem when the field gets crowded (keeps entity count bounded)
+  if (G.gems.length > 150) { const g = G.gems[(G.gems.length * rng()) | 0]; g.v += value; return; }
+  G.gems.push({ x, y, v: value, t: 0, pull: false });
+}
+function gemColor(v) { let c = XP_GEM_TIERS[0].c; for (const t of XP_GEM_TIERS) if (v >= t.min) c = t.c; return c; }
+function updateGems(dt) {
+  const p = G.player; const mag = PLAYER_DEF.magnet;
+  for (let i = G.gems.length - 1; i >= 0; i--) {
+    const g = G.gems[i]; g.t += dt;
+    const dx = p.x - g.x, dy = p.y - g.y; const d = Math.hypot(dx, dy);
+    if (g.pull || d < mag) {
+      g.pull = true; const sp = 260 + g.t * 400;
+      g.x += dx / (d || 1) * sp * dt; g.y += dy / (d || 1) * sp * dt;
+      if (d < p.radius + 4) { G.gems.splice(i, 1); gainXp(g.v); }
+    }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Elites & chests. An elite is a normal enemy def with multiplied stats and an
+// `elite` flag; killing it drops a chest. Opening a chest runs the evolution
+// check (maxed weapon + held passive) and otherwise pays out XP and HP.
+// ----------------------------------------------------------------------------
+function spawnElite() {
+  const id = ELITE_DEF.pool[(rng() * ELITE_DEF.pool.length) | 0]; const def = ENEMY_BY_ID[id];
+  const c = spawnPointAround(G.player, 30);
+  const e = spawnEnemy(def, c.x, c.y, { elite: true });
+  // formation marchers expect a group anchor; an elite marches alone at the head of an empty rank
+  if (def.behavior === 'formation') { e.group = { x: c.x, y: c.y, speed: def.speed * ELITE_DEF.speedMul, frame: -1, n: 1 }; e.ox = 0; e.oy = 0; }
+  e.hp *= ELITE_DEF.hpMul; e.maxHp = e.hp; e.radius = def.radius * ELITE_DEF.sizeMul; e.speed = def.speed * ELITE_DEF.speedMul;
+  G.elitesSpawned++;
+  G.texts.push({ x: e.x, y: e.y - 30, t: 2, s: 'ELITE ' + def.name.toUpperCase(), c: '#ffd040' });
+  return e;
+}
+function updateElites(dt) {
+  if (!G.alive) return;
+  G.eliteTimer -= dt;
+  if (G.eliteTimer <= 0) {
+    G.eliteTimer = ELITE_DEF.interval;
+    if (G.enemies.filter(e => e.elite).length < 3 && G.chests.length < ELITE_DEF.maxChests) spawnElite();
+  }
+}
+function dropChest(x, y) { G.chests.push({ x, y, t: 0 }); G.texts.push({ x, y: y - 20, t: 1.5, s: 'CHEST', c: '#ffd040' }); }
+// which recipes are ready right now (weapon maxed, passive held, not already evolved)
+function readyEvolutions() {
+  const p = G.player; const out = [];
+  for (const r of EVOLUTIONS) {
+    const w = p.weapons.find(w => w.def.id === r.base); if (!w || w.level < w.def.maxLevel) continue;
+    if (!p.passives.some(ps => ps.def.id === r.passive)) continue;
+    if (p.weapons.some(w => w.def.id === r.into)) continue;
+    out.push({ recipe: r, weapon: w });
+  }
+  return out;
+}
+function evolveWeapon(w, recipe) {
+  const p = G.player; const into = WEAPON_BY_ID[recipe.into];
+  const nw = makeWeapon(into); nw.angle = w.angle; // orbiters keep their phase
+  p.weapons.splice(p.weapons.indexOf(w), 1, nw);
+  // an evolving summon keeps its standing allies and re-parents them
+  for (const a of G.allies) if (a.src === w) { a.src = nw; if (into.permanent) a.expire = false; }
+  G.evolutions.push(into.name);
+  G.effects.push({ kind: 'evolve', x: p.x, y: p.y, t: 1.2, c: into.color });
+  G.texts.push({ x: p.x, y: p.y - 44, t: 2.5, s: 'EVOLVED: ' + into.name.toUpperCase(), c: into.color });
+  G.shake = 8;
+  return nw;
+}
+function openChest(c) {
+  const p = G.player; G.chestsOpened++;
+  G.effects.push({ kind: 'burst', x: c.x, y: c.y, t: 0.35, c: '#ffd040' });
+  const ready = readyEvolutions();
+  if (ready.length) { const r = ready[(rng() * ready.length) | 0]; evolveWeapon(r.weapon, r.recipe); return; }
+  p.hp = Math.min(p.maxHp, p.hp + CHEST_DEF.heal);
+  G.texts.push({ x: p.x, y: p.y - 30, t: 1.2, s: '+' + CHEST_DEF.heal + ' HP', c: '#60ff80' });
+  gainXp(CHEST_DEF.xpBonus(G.level));
+}
+function updateChests(dt) {
+  const p = G.player;
+  for (let i = G.chests.length - 1; i >= 0; i--) {
+    const c = G.chests[i]; c.t += dt;
+    if (G.alive && Math.hypot(c.x - p.x, c.y - p.y) < p.radius + CHEST_DEF.radius + 4) { G.chests.splice(i, 1); openChest(c); }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Autoplay policy (scripted): repulsion from enemies, gem attraction, weak
+// pull toward origin so it never drifts forever; upgrades from a weight table.
+// ----------------------------------------------------------------------------
+function autoplayInput() {
+  const p = G.player; let fx = 0, fy = 0, pressure = 0, near = null, nd = 1e9, ranged = null, rd = 1e9;
+  // engage distance: the tightest melee/aura reach we own (so kills actually land)
+  let range = 1e9;
+  for (const w of p.weapons) { const f = w.def.family; if (f === 'melee_arc') range = Math.min(range, wstat(w, 'range')); else if (f === 'aura') range = Math.min(range, wstat(w, 'area')); }
+  if (range === 1e9) range = 70;
+  for (const e of G.enemies) {
+    const dx = p.x - e.x, dy = p.y - e.y; const d2 = dx * dx + dy * dy + 1; const d = Math.sqrt(d2);
+    if (d < nd) { nd = d; near = e; }
+    if (e.def.behavior === 'ranged' && d < rd) { rd = d; ranged = e; }
+    const w = e.def.mass || 1;
+    if (d < 140 && !e.def.solid) { pressure += (1 - d / 140) * w; }
+    // repulsion only from enemies that are actually about to touch us
+    if (d < 60) { const f = 6000 / d2; fx += dx / d * f; fy += dy / d * f; }
+  }
+  // the crowd cannot be trusted (a nipster may be in it): keep a little distance from bystanders
+  for (const b of G.bystanders) {
+    const dx = p.x - b.x, dy = p.y - b.y; const d2 = dx * dx + dy * dy + 1;
+    if (d2 < 42 * 42) { const d = Math.sqrt(d2); const f = 1400 / d2; fx += dx / d * f; fy += dy / d * f; }
+  }
+  // dodge incoming enemy projectiles: step sideways off their path
+  for (const pr of G.eprojectiles) {
+    const dx = p.x - pr.x, dy = p.y - pr.y; const d = Math.hypot(dx, dy); if (d > 120) continue;
+    const sp = Math.hypot(pr.vx, pr.vy) || 1; const along = (dx * pr.vx + dy * pr.vy) / sp;
+    if (along < 0) continue; // moving away
+    const px = -pr.vy / sp, py = pr.vx / sp; const side = (dx * px + dy * py) >= 0 ? 1 : -1;
+    fx += px * side * 2.5; fy += py * side * 2.5;
+  }
+  // prioritise ranged enemies: if a propagandist is reasonably close, it is the target
+  if (ranged && rd < 320) { near = ranged; nd = rd; }
+  const lowHp = p.hp < p.maxHp * 0.35;
+  // a chest is worth walking through a crowd for (it may be an evolution) unless we are nearly dead
+  let chest = null, cd = 460;
+  for (const c of G.chests) { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < cd) { cd = d; chest = c; } }
+  const crowded = pressure > (lowHp ? 1.5 : 3.5);
+  if (chest && !lowHp && cd > 6) { fx += (chest.x - p.x) / cd * 2.6; fy += (chest.y - p.y) / cd * 2.6; }
+  else if (crowded) {
+    // flee: away from the local crowd centroid, sideways-biased so we don't get pinned
+    let cx = 0, cy = 0, n = 0;
+    for (const e of G.enemies) { if (e.def.solid) continue; const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < 160) { cx += e.x; cy += e.y; n++; } }
+    if (n) { cx /= n; cy /= n; const dx = p.x - cx, dy = p.y - cy; const d = Math.hypot(dx, dy) || 1; fx += dx / d * 3 + (-dy / d) * 1.2; fy += dy / d * 3 + (dx / d) * 1.2; }
+  } else {
+    // collect nearby XP when it is safe to (bias toward richer gems)
+    let g = null, gs = -1;
+    for (const gem of G.gems) { const d = Math.hypot(gem.x - p.x, gem.y - p.y); if (d < 320) { const s = gem.v / (d + 30); if (s > gs) { gs = s; g = gem; } } }
+    const gd = g ? Math.hypot(g.x - p.x, g.y - p.y) : 0;
+    if (g && gd > 10) { fx += (g.x - p.x) / gd * 1.3; fy += (g.y - p.y) / gd * 1.3; }
+    else if (near) {
+      // approach the nearest enemy until it is inside bat range, then hold and swing
+      const want = range * 0.6;
+      if (nd > want + 10) { fx += (near.x - p.x) / nd * 1.5; fy += (near.y - p.y) / nd * 1.5; }
+      else if (nd < want - 25) { fx += (p.x - near.x) / nd * 1.0; fy += (p.y - near.y) / nd * 1.0; }
+    }
+  }
+  // weak pull toward origin so the run never drifts off forever
+  const dc = Math.hypot(p.x, p.y);
+  if (dc > 400) { fx -= p.x / dc * (dc - 400) / 300; fy -= p.y / dc * (dc - 400) / 300; }
+  const m = Math.hypot(fx, fy);
+  if (m < 0.2) return { x: 0, y: 0 };
+  return { x: fx / m, y: fy / m };
+}
+// Upgrade weight table. The policy pursues a coherent build: fill the loadout
+// early, then commit to one evolution path (the nearest to completion) and take
+// its passive and its weapon levels whenever they are offered.
+function autoplayPickUpgrade(options) {
+  const p = G.player; const owned = p.weapons.length;
+  const has = id => p.weapons.some(w => w.def.id === id);
+  const hasP = id => p.passives.some(ps => ps.def.id === id);
+  // focus path: the recipe with the fewest picks still missing
+  let focus = null, best = 1e9;
+  for (const r of EVOLUTIONS) {
+    const w = p.weapons.find(w => w.def.id === r.base); if (!w) continue;
+    const need = (w.def.maxLevel - w.level) + (hasP(r.passive) ? 0 : 1);
+    if (need < best) { best = need; focus = r; }
+  }
+  return options.indexOf(weightedPick(options, o => {
+    if (o.kind === 'new') {
+      let w = (owned < 4 ? 70 : owned < 8 ? 30 : 8) * (o.def.weight / 10);
+      if (EVOLUTIONS.some(r => r.base === o.def.id)) w *= 1.5;
+      return w;
+    }
+    if (o.kind === 'level') {
+      let w = 8 + o.weapon.level * 2;
+      if (focus && o.def.id === focus.base) w = 400;
+      else { const r = EVOLUTIONS.find(r => r.base === o.def.id); if (r && hasP(r.passive)) w *= 2; }
+      return w;
+    }
+    if (o.kind === 'passive') {
+      let w = 30 * (o.def.weight / 10);
+      if (focus && o.def.id === focus.passive) w = 400;
+      else { const r = EVOLUTIONS.find(r => r.passive === o.def.id); if (r && has(r.base)) w *= 2; }
+      return w;
+    }
+    if (o.kind === 'passiveLevel') return 4;
+    return o.def.weight || 1;
+  }));
+}
+
+// ----------------------------------------------------------------------------
+// Level-up: build three options, pause, resolve by choice
+// ----------------------------------------------------------------------------
+function buildUpgradeOptions() {
+  const p = G.player; const pool = [];
+  for (const w of p.weapons) if (w.level < w.def.maxLevel) pool.push({ kind: 'level', def: w.def, weapon: w, name: w.def.name, sub: 'Level ' + w.level + ' → ' + (w.level + 1), desc: w.def.desc });
+  for (const def of WEAPONS) if (!p.weapons.some(w => w.def === def || w.def.id === evolvedIdOf(def.id))) pool.push({ kind: 'new', def, name: def.name, sub: 'NEW WEAPON', desc: def.desc });
+  for (const def of PASSIVES) {
+    const ps = p.passives.find(x => x.def === def);
+    if (!ps) pool.push({ kind: 'passive', def, name: def.name, sub: 'NEW PASSIVE', desc: def.desc });
+    else if (ps.level < def.maxLevel) pool.push({ kind: 'passiveLevel', def, passive: ps, name: def.name, sub: 'Passive ' + ps.level + ' → ' + (ps.level + 1), desc: def.desc });
+  }
+  const opts = [];
+  const take = o => { pool.splice(pool.indexOf(o), 1); opts.push(o); };
+  // option weights: base weight, nudged toward a coherent build (a maxable weapon whose passive is held, or the passive for an owned base)
+  const owns = id => p.weapons.some(w => w.def.id === id);
+  const holds = id => p.passives.some(ps => ps.def.id === id);
+  const wgt = o => {
+    let w = o.def.weight || 1;
+    if (o.kind === 'level') { const r = EVOLUTIONS.find(r => r.base === o.def.id); if (r && holds(r.passive)) w *= 2.5; }
+    if (o.kind === 'passive') { const r = EVOLUTIONS.find(r => r.passive === o.def.id); if (r && owns(r.base)) w *= 2; }
+    if (o.kind === 'passiveLevel') w *= 0.5;
+    return w;
+  };
+  // guarantee one new-weapon card while the loadout is still small, and usually one new-passive card while any is missing
+  const news = pool.filter(o => o.kind === 'new'); if (news.length && p.weapons.length < 4) take(weightedPick(news, wgt));
+  const newP = pool.filter(o => o.kind === 'passive'); if (newP.length && rng() < (p.passives.length < 2 ? 0.75 : 0.4)) take(weightedPick(newP, wgt));
+  // synergy bias (genre standard): a weapon whose evolution passive is already held is usually offered a level
+  const syn = pool.filter(o => o.kind === 'level' && EVOLUTIONS.some(r => r.base === o.def.id && holds(r.passive)));
+  if (syn.length && rng() < 0.85) take(weightedPick(syn, o => wgt(o) * o.weapon.level));
+  while (opts.length < 3 && pool.length) take(weightedPick(pool, wgt));
+  while (opts.length < 3) { const f = FALLBACK_UPGRADES[opts.length % FALLBACK_UPGRADES.length]; opts.push({ kind: 'fallback', def: f, name: f.name, sub: 'BONUS', desc: f.desc }); }
+  return opts;
+}
+function evolvedIdOf(baseId) { const r = EVOLUTIONS.find(r => r.base === baseId); return r ? r.into : null; }
+function applyUpgrade(o) {
+  const p = G.player;
+  if (o.kind === 'level') o.weapon.level = Math.min(o.def.maxLevel, o.weapon.level + 1);
+  else if (o.kind === 'new') p.weapons.push(makeWeapon(o.def));
+  else if (o.kind === 'passive') { p.passives.push({ def: o.def, level: 1 }); computeMods(p); }
+  else if (o.kind === 'passiveLevel') { o.passive.level = Math.min(o.def.maxLevel, o.passive.level + 1); computeMods(p); }
+  else if (o.kind === 'fallback') o.def.apply(p);
+  G.texts.push({ x: p.x, y: p.y - 30, t: 1.2, s: o.name + (o.kind === 'level' ? ' ' + o.weapon.level : ''), c: '#ffd040' });
+}
+function chooseUpgrade(i) {
+  const lu = G.levelUp; if (!lu) return;
+  const o = lu.options[i]; if (!o) return;
+  applyUpgrade(o); G.levelUp = null; G.pendingLevelUps--;
+  if (G.pendingLevelUps > 0) openLevelUp();
+}
+function openLevelUp() { G.levelUp = { options: buildUpgradeOptions(), t: 0 }; }
+G.pendingLevelUps = 0;
+function gainXp(n) {
+  G.xp += n;
+  while (G.xp >= G.xpNext) {
+    G.xp -= G.xpNext; G.level++; G.levelUps++; G.xpNext = XP_CURVE(G.level);
+    G.player.maxHp += 4; G.player.hp = Math.min(G.player.maxHp, G.player.hp + 10);
+    G.pendingLevelUps++;
+  }
+  if (G.pendingLevelUps > 0 && !G.levelUp) openLevelUp();
+}
+// card layout (shared by draw and hit test)
+function cardRects() {
+  const n = 3, pad = 10; const vertical = W < 560;
+  const rects = [];
+  if (vertical) {
+    const cw = Math.min(W - 32, 360), ch = Math.min(96, (H - 160) / 3 - pad);
+    const x = (W - cw) / 2, y0 = H / 2 - (n * ch + (n - 1) * pad) / 2;
+    for (let i = 0; i < n; i++) rects.push({ x, y: y0 + i * (ch + pad), w: cw, h: ch });
+  } else {
+    const cw = Math.min(190, (W - 64) / 3 - pad), ch = 150;
+    const x0 = W / 2 - (n * cw + (n - 1) * pad) / 2, y = H / 2 - ch / 2;
+    for (let i = 0; i < n; i++) rects.push({ x: x0 + i * (cw + pad), y, w: cw, h: ch });
+  }
+  return rects;
+}
+function cardHit(x, y) {
+  const r = cardRects(); for (let i = 0; i < r.length; i++) if (x >= r[i].x && x <= r[i].x + r[i].w && y >= r[i].y && y <= r[i].y + r[i].h) return i;
+  return -1;
+}
+
+// ----------------------------------------------------------------------------
+// Simulation step (fixed dt)
+// ----------------------------------------------------------------------------
+const STEP = 1 / 60;
+function update(dt) {
+  if (!G.running) return;
+  const p = G.player;
+  // level-up menu pauses the world; autoplay (or a stalled human) picks from the table
+  if (G.levelUp) {
+    G.levelUp.t += dt;
+    if (autoplay ? G.levelUp.t >= 0.35 : G.levelUp.t >= 12) chooseUpgrade(autoplayPickUpgrade(G.levelUp.options));
+    return;
+  }
+  G.frame++;
+  if (G.alive) G.elapsed += dt;
+
+  // --- input & movement
+  let inp = { x: 0, y: 0 };
+  if (G.alive) inp = autoplay ? autoplayInput() : readInput();
+  if (p.slowT > 0) p.slowT -= dt;
+  const pspeed = p.speed * (p.slowT > 0 ? 0.65 : 1);
+  p.vx = inp.x * pspeed; p.vy = inp.y * pspeed;
+  p.x += p.vx * dt; p.y += p.vy * dt;
+  // solid enemies (kettle) block the player
+  for (const e of G.enemies) {
+    if (!e.def.solid || e.dead) continue;
+    const dx = p.x - e.x, dy = p.y - e.y; const minD = e.radius + p.radius;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < minD * minD) { const d = Math.sqrt(d2) || 1; p.x = e.x + dx / d * minD; p.y = e.y + dy / d * minD; }
+  }
+  p.moving = Math.hypot(inp.x, inp.y) > 0.05;
+  if (p.moving) p.step += dt * 10;
+  // facing: track the nearest threat if any is close, else movement direction
+  const near = nearestEnemy(p.x, p.y, 220);
+  if (near) p.facing = Math.atan2(near.y - p.y, near.x - p.x);
+  else if (p.moving) p.facing = Math.atan2(inp.y, inp.x);
+  if (p.hurt > 0) p.hurt -= dt;
+  if (G.alive && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + PLAYER_DEF.regen * dt);
+
+  // --- spawning
+  if (G.alive) {
+    const wave = currentWave();
+    G.spawnTimer -= dt;
+    if (G.spawnTimer <= 0) {
+      G.spawnTimer = wave.interval;
+      if (G.enemies.length < wave.maxAlive) spawnWave(wave);
+    }
+  }
+
+  // --- weapon buffs (Sound system etc.) feed a per-frame cooldown rate before anything fires
+  p.cdRate = 1;
+  if (G.alive) for (const w of p.weapons) { const fam = WEAPON_FAMILIES[w.def.family]; if (fam.buff) fam.buff(w, p); }
+  // --- weapons (generic dispatch by family)
+  if (G.alive) for (const w of p.weapons) {
+    w.cd -= dt * p.cdRate; if (w.anim > 0) w.anim -= dt;
+    const fam = WEAPON_FAMILIES[w.def.family];
+    if (w.cd <= 0) fam.fire(w, p);
+    if (fam.update) fam.update(w, p, dt);
+  }
+  updateProjectiles(dt);
+  updateZones(dt);
+  updateEnemyProjectiles(dt);
+  updateBystanders(dt);
+  updateAllies(dt);
+  updateElites(dt);
+  updateChests(dt);
+
+  // --- support buffs (Suit): mark enemies inside any suit's radius this frame
+  for (const e of G.enemies) e.buff = 0;
+  for (const s of G.enemies) {
+    if (s.dead || !s.def.buff) continue;
+    const r = s.def.buffRadius, r2 = r * r;
+    for (const e of G.enemies) { if (e === s || e.dead) continue; const dx = e.x - s.x, dy = e.y - s.y; if (dx * dx + dy * dy < r2) e.buff = 1; }
+  }
+
+  // --- enemies (generic dispatch by behavior)
+  for (const e of G.enemies) {
+    if (e.hurt > 0) e.hurt -= dt;
+    if (e.hitCd > 0) e.hitCd -= dt;
+    if (e.slow > 0) e.slow -= dt;
+    if (e.blind > 0) e.blind -= dt;
+    if (e.stun > 0) { e.stun -= dt; e.step += dt * 2; if (e.kb > 0) { e.x += e.kbx * e.kb * dt; e.y += e.kby * e.kb * dt; e.kb = Math.max(0, e.kb - 900 * dt); } continue; }
+    // smoke: any zone with kind 'smoke' covering the enemy removes its targeting
+    e.smoke = 0;
+    for (const z of G.zones) if (z.kind === 'smoke') { const dx = e.x - z.x, dy = e.y - z.y; if (dx * dx + dy * dy < z.r * z.r) { e.smoke = 1; break; } }
+    // Black bloc mask: enemies that have not yet closed in acquire the player more slowly
+    e.acq = (p.mods.acquire > 0 && !e.def.solid && Math.hypot(e.x - p.x, e.y - p.y) > 160) ? Math.max(0.4, 1 - p.mods.acquire) : 1;
+    if (e.smoke) ENEMY_BEHAVIORS.lost(e, p, dt); else ENEMY_BEHAVIORS[e.def.behavior](e, p, dt);
+    // knockback decay
+    if (e.kb > 0) { e.x += e.kbx * e.kb * dt; e.y += e.kby * e.kb * dt; e.kb = Math.max(0, e.kb - 900 * dt); }
+    e.step += dt * 8;
+  }
+  // enemy-enemy separation (cheap: O(n^2) with early-out, n<=~100)
+  const es = G.enemies, n = es.length;
+  for (let i = 0; i < n; i++) {
+    const a = es[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = es[j]; const dx = b.x - a.x, dy = b.y - a.y; const minD = a.radius + b.radius;
+      if (Math.abs(dx) > minD || Math.abs(dy) > minD) continue;
+      const d2 = dx * dx + dy * dy; if (d2 >= minD * minD || d2 === 0) continue;
+      const d = Math.sqrt(d2), push = (minD - d) * 0.5; const nx = dx / d, ny = dy / d;
+      a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+    }
+  }
+  // enemy-ally separation (allies stand their ground; the kettle does not move for them)
+  for (const a of G.allies) for (const e of es) {
+    if (e.dead) continue;
+    const dx = e.x - a.x, dy = e.y - a.y; const minD = a.radius + e.radius;
+    if (Math.abs(dx) > minD || Math.abs(dy) > minD) continue;
+    const d2 = dx * dx + dy * dy; if (d2 >= minD * minD || d2 === 0) continue;
+    const d = Math.sqrt(d2), push = (minD - d) * 0.5; const nx = dx / d, ny = dy / d;
+    if (!e.def.solid) { e.x += nx * push; e.y += ny * push; }
+    a.x -= nx * push; a.y -= ny * push;
+  }
+  // enemy -> player / ally contact damage
+  if (G.alive) for (const e of G.enemies) {
+    if (e.def.damage <= 0 || e.dead || e.stun > 0) continue;
+    const edmg = e.def.damage * (e.buff ? 1.3 : 1) * (e.elite ? ELITE_DEF.dmgMul : 1);
+    const dx = p.x - e.x, dy = p.y - e.y; const minD = e.radius + p.radius + (e.def.solid ? 2 : 0);
+    if (dx * dx + dy * dy < minD * minD && e.hitCd <= 0) {
+      e.hitCd = 0.6; damagePlayer(edmg);
+      if (!e.def.solid) { const d = Math.hypot(dx, dy) || 1; e.x -= dx / d * 2; e.y -= dy / d * 2; }
+    }
+    if (e.hitCd <= 0) for (const a of G.allies) {
+      const ax = a.x - e.x, ay = a.y - e.y; const md = e.radius + a.radius + 1;
+      if (ax * ax + ay * ay < md * md) { e.hitCd = 0.6; a.hp -= edmg; a.hurt = 0.12; break; }
+    }
+  }
+  // remove dead
+  for (let i = G.enemies.length - 1; i >= 0; i--) if (G.enemies[i].dead) G.enemies.splice(i, 1);
+
+  updateGems(dt);
+
+  // --- effects & floating text
+  for (let i = G.effects.length - 1; i >= 0; i--) { const f = G.effects[i]; f.t -= dt; if (f.t <= 0) G.effects.splice(i, 1); }
+  for (let i = G.texts.length - 1; i >= 0; i--) { const f = G.texts[i]; f.t -= dt; f.y -= 30 * dt; if (f.t <= 0) G.texts.splice(i, 1); }
+  if (G.texts.length > 60) G.texts.splice(0, G.texts.length - 60);
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 30);
+
+  // camera follows player
+  G.cam.x += (p.x - G.cam.x) * Math.min(1, dt * 8);
+  G.cam.y += (p.y - G.cam.y) * Math.min(1, dt * 8);
+}
+
+function damagePlayer(amount) {
+  const p = G.player; if (p.hurt > 0 || !G.alive) return;
+  amount = Math.max(1, amount - (p.mods ? p.mods.armor : 0)); // armour: flat reduction, never below 1
+  p.hp -= amount; p.hurt = PLAYER_DEF.iframes; G.shake = 6;
+  if (p.hp <= 0) { p.hp = 0; G.alive = false; G.ended = 'death'; G.levelUp = null; }
+}
+function damageEnemy(e, amount, kbx, kby, kbForce, quiet, stun) {
+  if (e.dead) return;
+  e.hp -= amount; e.hurt = 0.12;
+  if (kbForce) { e.kbx = kbx; e.kby = kby; e.kb = kbForce / (e.def.mass || 1); }
+  if (stun) e.stun = Math.max(e.stun, stun);
+  if (!quiet) G.texts.push({ x: e.x, y: e.y - 14, t: 0.6, s: Math.round(amount), c: '#fff' });
+  if (e.hp <= 0) killEnemy(e);
+}
+function killEnemy(e) {
+  if (e.dead) return;
+  e.dead = true; G.kills++;
+  G.effects.push({ kind: 'burst', x: e.x, y: e.y, t: 0.35, c: e.def.color });
+  dropGem(e.x, e.y, e.def.xp * (e.elite ? ELITE_DEF.xpMul : 1));
+  if (e.elite) dropChest(e.x, e.y);
+}
+
+// ----------------------------------------------------------------------------
+// Projectiles & zones (shared by several weapon families)
+// ----------------------------------------------------------------------------
+function updateProjectiles(dt) {
+  const P = G.projectiles;
+  for (let i = P.length - 1; i >= 0; i--) {
+    const pr = P[i];
+    const done = PROJECTILE_KINDS[pr.kind](pr, dt);
+    if (done) P.splice(i, 1);
+  }
+}
+function projectileHitEnemies(pr, hitFn) {
+  for (const e of G.enemies) {
+    if (e.dead || pr.hit.has(e)) continue;
+    const dx = e.x - pr.x, dy = e.y - pr.y; const r = e.radius + pr.r;
+    if (dx * dx + dy * dy < r * r) { pr.hit.add(e); if (hitFn(e) === false) return false; }
+  }
+  return true;
+}
+const PROJECTILE_KINDS = {
+  // straight thrown projectile with pierce count and max travel
+  straight(pr, dt) {
+    pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.spin += dt * 12; pr.travel += Math.hypot(pr.vx, pr.vy) * dt;
+    const ok = projectileHitEnemies(pr, e => {
+      const d = Math.hypot(pr.vx, pr.vy) || 1;
+      damageEnemy(e, pr.dmg, pr.vx / d, pr.vy / d, pr.kb);
+      pr.pierce--; if (pr.pierce <= 0) return false;
+    });
+    return !ok || pr.travel > pr.range;
+  },
+  // lobbed: moves in a straight line from origin to target while z arcs; spawns a zone on landing
+  lob(pr, dt) {
+    pr.t += dt; const k = Math.min(1, pr.t / pr.dur);
+    if (pr.target && !pr.target.dead) { pr.tx = pr.target.x; pr.ty = pr.target.y; }
+    pr.x = pr.sx + (pr.tx - pr.sx) * k; pr.y = pr.sy + (pr.ty - pr.sy) * k; pr.z = Math.sin(k * Math.PI) * pr.height; pr.spin += dt * 9;
+    if (k >= 1) { if (pr.zone) spawnZone(pr.zone, pr.tx, pr.ty); if (pr.onLand) pr.onLand(pr); return true; }
+    return false;
+  },
+  // boomerang: out along direction to range, then homes back to the player; separate hit sets per leg
+  boomerang(pr, dt) {
+    const p = G.player; pr.spin += dt * 10;
+    if (!pr.returning) {
+      pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.travel += pr.speed * dt;
+      if (pr.travel >= pr.range) { pr.returning = true; pr.hit = new Set(); }
+    } else {
+      const dx = p.x - pr.x, dy = p.y - pr.y; const d = Math.hypot(dx, dy) || 1;
+      const sp = pr.speed * 1.15; pr.x += dx / d * sp * dt; pr.y += dy / d * sp * dt;
+      if (d < 14) return true;
+    }
+    projectileHitEnemies(pr, e => {
+      const dx = e.x - p.x, dy = e.y - p.y; const d = Math.hypot(dx, dy) || 1;
+      damageEnemy(e, pr.dmg, dx / d, dy / d, pr.kb);
+    });
+    return false;
+  },
+};
+function spawnZone(z, x, y) {
+  G.zones.push(Object.assign({ x, y, t: 0, tick: 0 }, z));
+  G.effects.push({ kind: 'burst', x, y, t: 0.3, c: z.color });
+}
+// distance from a point to a zone: circle, or a capsule when the zone is a line
+function zoneDist(z, x, y) {
+  if (!z.line) return Math.hypot(x - z.x, y - z.y);
+  const hx = Math.cos(z.line.ang) * z.line.len / 2, hy = Math.sin(z.line.ang) * z.line.len / 2;
+  const ax = z.x - hx, ay = z.y - hy; const dx = hx * 2, dy = hy * 2;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - (ax + dx * t), y - (ay + dy * t));
+}
+function updateZones(dt) {
+  const Z = G.zones;
+  for (let i = Z.length - 1; i >= 0; i--) {
+    const z = Z[i]; z.t += dt; z.tick -= dt;
+    if (z.follow) { z.x = z.follow.x; z.y = z.follow.y; }
+    if (z.tick <= 0) {
+      z.tick = z.rate;
+      for (const e of G.enemies) {
+        if (e.dead) continue;
+        if (zoneDist(z, e.x, e.y) <= z.r + e.radius * 0.5) {
+          if (z.dmg > 0) damageEnemy(e, z.dmg, 0, 0, 0, true);
+          if (z.slow) e.slow = Math.max(e.slow, z.slow);
+          if (z.blind) e.blind = Math.max(e.blind, z.blind);
+        }
+      }
+    }
+    if (z.t >= z.life) Z.splice(i, 1);
+  }
+}
+// enemy projectiles (Propagandist leaflets): straight, hit the player, apply slow
+function updateEnemyProjectiles(dt) {
+  const P = G.eprojectiles; const p = G.player;
+  for (let i = P.length - 1; i >= 0; i--) {
+    const pr = P[i]; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.life -= dt; pr.spin += dt * 6;
+    if (pr.life <= 0) { P.splice(i, 1); continue; }
+    // leaflets don't pass through the kettle wall or smoke
+    let blocked = false;
+    for (const z of G.zones) if (z.kind === 'smoke') { const dx = pr.x - z.x, dy = pr.y - z.y; if (dx * dx + dy * dy < z.r * z.r) { blocked = true; break; } }
+    if (blocked) { P.splice(i, 1); continue; }
+    const dx = p.x - pr.x, dy = p.y - pr.y; const r = p.radius + pr.r;
+    if (G.alive && dx * dx + dy * dy < r * r) {
+      P.splice(i, 1);
+      if (p.hurt <= 0) { damagePlayer(pr.dmg); p.slowT = Math.max(p.slowT, pr.debuff); G.texts.push({ x: p.x, y: p.y - 34, t: 0.8, s: 'SLOWED', c: '#ff8080' }); }
+    }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Bystanders: the neutral crowd. They wander, pause, and scatter from fights.
+// A Nipster is a bystander object with .nip set: identical in every visible
+// way until it acts (attacks, turns a bystander, or runs out of patience).
+// ----------------------------------------------------------------------------
+function bystanderRing() { return Math.hypot(W, H) * 0.5; }
+function makeBystander(x, y, nipDef) {
+  const BD = BYSTANDER_DEF;
+  const b = { by: true, x, y, radius: BD.radius, speed: BD.speed * rand(0.8, 1.2), step: rand(0, 6.28),
+    hue: (rng() * BD.palette.length) | 0, hair: (rng() * BD.hair.length) | 0, idle: rand(0, 2), gx: x, gy: y, goalT: rand(1, 3), hurt: 0, scared: 0,
+    nip: nipDef || null, patience: nipDef ? nipDef.patience * rand(0.8, 1.3) : 0, convT: 0 };
+  G.bystanders.push(b);
+  if (nipDef) G.nipHidden++;
+  return b;
+}
+function spawnBystanderGroup(nipDef, nearPlayer) {
+  const p = G.player; const BD = BYSTANDER_DEF;
+  const R = nearPlayer ? rand(150, 300) : bystanderRing() * rand(0.95, 1.15); const a = rand(0, 6.283);
+  const cx = p.x + Math.cos(a) * R, cy = p.y + Math.sin(a) * R;
+  const n = rand(BD.groupMin, BD.groupMax + 1) | 0; const slot = nipDef ? (rng() * n) | 0 : -1;
+  for (let i = 0; i < n; i++) makeBystander(cx + rand(-30, 30), cy + rand(-30, 30), i === slot ? nipDef : null);
+}
+// a nipster slips in next to an existing group when one exists, else arrives with a fresh group
+function spawnDisguised(def) {
+  const hosts = G.bystanders.filter(b => !b.nip);
+  if (hosts.length >= 2 && rng() < 0.7) { const h = hosts[(rng() * hosts.length) | 0]; makeBystander(h.x + rand(-28, 28), h.y + rand(-28, 28), def); }
+  else spawnBystanderGroup(def, false);
+}
+function revealNipster(b) {
+  const i = G.bystanders.indexOf(b); if (i >= 0) G.bystanders.splice(i, 1);
+  G.nipRevealed++;
+  const e = spawnEnemy(b.nip, b.x, b.y, { hue: b.hue, hair: b.hair, convCd: 0.6, revealed: true });
+  G.effects.push({ kind: 'reveal', x: b.x, y: b.y, t: 0.6 });
+  G.texts.push({ x: b.x, y: b.y - 28, t: 1.4, s: 'NIPSTER!', c: '#ff4060' });
+  return e;
+}
+function convertBystander(b) {
+  const i = G.bystanders.indexOf(b); if (i >= 0) G.bystanders.splice(i, 1);
+  const e = spawnEnemy(ENEMY_BY_ID.recruit, b.x, b.y, { hue: b.hue, hair: b.hair });
+  G.effects.push({ kind: 'burst', x: b.x, y: b.y, t: 0.35, c: '#2a4fd0' });
+  G.texts.push({ x: b.x, y: b.y - 24, t: 1.0, s: 'recruited', c: '#6a8fff' });
+  return e;
+}
+function updateBystanders(dt) {
+  const p = G.player; const B = G.bystanders; const BD = BYSTANDER_DEF;
+  if (G.alive) { G.byTimer -= dt; if (G.byTimer <= 0) { G.byTimer = BD.spawnInterval; if (B.length < BD.maxAlive) spawnBystanderGroup(null, false); } }
+  const far = bystanderRing() * 1.6;
+  // iterate a snapshot: reveals and conversions remove entries mid-loop
+  const snap = B.slice();
+  for (const b of snap) {
+    if (B.indexOf(b) < 0) continue;
+    b.step += dt * 6; if (b.hurt > 0) b.hurt -= dt;
+    const dp = Math.hypot(b.x - p.x, b.y - p.y);
+    if (dp > far) { B.splice(B.indexOf(b), 1); continue; }
+    // civilians scatter from nearby hostiles
+    const threat = nearestEnemy(b.x, b.y, 70);
+    if (threat) { b.scared = 0.8; const dx = b.x - threat.x, dy = b.y - threat.y; const d = Math.hypot(dx, dy) || 1; b.gx = b.x + dx / d * 80; b.gy = b.y + dy / d * 80; b.idle = 0; b.goalT = 1; }
+    if (b.scared > 0) b.scared -= dt;
+    if (b.idle > 0) b.idle -= dt;
+    else {
+      const dx = b.gx - b.x, dy = b.gy - b.y; const d = Math.hypot(dx, dy); b.goalT -= dt;
+      if (d < 4 || b.goalT <= 0) {
+        b.idle = rand(BD.idleMin, BD.idleMax); b.goalT = rand(2, 4);
+        // a disguised nipster drifts toward the player instead of milling about
+        if (b.nip && rng() < 0.6) { const a = Math.atan2(p.y - b.y, p.x - b.x) + rand(-0.5, 0.5); b.gx = b.x + Math.cos(a) * 70; b.gy = b.y + Math.sin(a) * 70; b.idle *= 0.4; }
+        else { const a = rand(0, 6.283); const r = rand(30, 80); b.gx = b.x + Math.cos(a) * r; b.gy = b.y + Math.sin(a) * r; }
+      } else { const sp = b.speed * (b.scared > 0 ? 2.2 : 1); const s = Math.min(d, sp * dt); b.x += dx / d * s; b.y += dy / d * s; }
+    }
+    if (b.nip) {
+      const nd = b.nip; b.patience -= dt;
+      if (dp < nd.revealDist && G.alive) { revealNipster(b); continue; }
+      // work on an idle bystander nearby; once turned, that act blows the cover
+      let mark = null, md = nd.convertRadius;
+      for (const o of B) { if (o === b || o.nip || o.idle <= 0) continue; const d = Math.hypot(o.x - b.x, o.y - b.y); if (d < md) { md = d; mark = o; } }
+      if (mark) { b.convT += dt; if (b.convT >= nd.convertTime) { convertBystander(mark); revealNipster(b); continue; } }
+      else b.convT = Math.max(0, b.convT - dt * 0.5);
+      if (b.patience <= 0) { revealNipster(b); continue; }
+    }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Allies: Solidarity bloc summons and converted enemies. Independent targeting,
+// lifetime, collision. Damage scales with the number alive.
+// ----------------------------------------------------------------------------
+function makeAlly(a) {
+  Object.assign(a, { ally: true, hurt: 0, atkCd: rand(0, 0.4), anim: 0, step: rand(0, 6.28), cdRate: 1, radius: a.radius || 10, maxHp: a.hp, facing: 0, expire: a.expire !== false });
+  if (G.allies.length >= ALLY_CAP) G.allies.shift();
+  G.allies.push(a); G.effects.push({ kind: 'burst', x: a.x, y: a.y, t: 0.3, c: '#e02020' });
+  return a;
+}
+function convertEnemyToAlly(e) {
+  if (e.dead) return null;
+  e.dead = true; e.converted = true;
+  G.texts.push({ x: e.x, y: e.y - 24, t: 1.2, s: 'joined us', c: '#ff8080' });
+  return makeAlly({ kind: 'convert', def: e.def, sprite: e.def.sprite, x: e.x, y: e.y, hp: e.maxHp * 1.5, dmg: e.def.damage * 1.4 + 6, kb: 100, atkRate: 0.7,
+    speed: Math.max(e.speed, 110), life: ALLY_CONVERT_LIFE, radius: e.radius, hue: e.hue, hair: e.hair, shotCd: 9 });
+}
+function updateAllies(dt) {
+  const p = G.player; const A = G.allies; const scale = 1 + ALLY_SCALE * Math.max(0, A.length - 1);
+  for (let i = A.length - 1; i >= 0; i--) {
+    const a = A[i]; a.step += dt * 8; if (a.hurt > 0) a.hurt -= dt; if (a.anim > 0) a.anim -= dt;
+    if (a.expire) a.life -= dt;
+    if (a.hp <= 0 || (a.expire && a.life <= 0)) { G.effects.push({ kind: 'burst', x: a.x, y: a.y, t: 0.3, c: '#888' }); A.splice(i, 1); continue; }
+    a.atkCd -= dt * a.cdRate; a.cdRate = 1;
+    const dpx = p.x - a.x, dpy = p.y - a.y; const dp = Math.hypot(dpx, dpy) || 1;
+    const t = dp < ALLY_LEASH ? nearestEnemy(a.x, a.y, 300) : null;
+    if (t) {
+      const dx = t.x - a.x, dy = t.y - a.y; const d = Math.hypot(dx, dy) || 1; const reach = a.radius + t.radius + 4;
+      a.facing = Math.atan2(dy, dx);
+      if (d > reach) { const s = Math.min(d - reach, a.speed * dt); a.x += dx / d * s; a.y += dy / d * s; }
+      else if (a.atkCd <= 0) { a.atkCd = a.atkRate; a.anim = 0.15; damageEnemy(t, a.dmg * scale, dx / d, dy / d, a.kb); }
+    } else if (dp > 70) { const s = Math.min(dp - 60, a.speed * dt); a.x += dpx / dp * s; a.y += dpy / dp * s; a.facing = Math.atan2(dpy, dpx); }
+    // do not stack on each other or on the player
+    for (let j = 0; j < A.length; j++) {
+      const o = A[j]; if (o === a) continue;
+      const dx = a.x - o.x, dy = a.y - o.y; const md = a.radius + o.radius; const d2 = dx * dx + dy * dy;
+      if (d2 < md * md && d2 > 0) { const d = Math.sqrt(d2); const push = (md - d) * 0.5; a.x += dx / d * push; a.y += dy / d * push; }
+    }
+    const md = a.radius + p.radius; if (dp < md) { a.x -= dpx / dp * (md - dp); a.y -= dpy / dp * (md - dp); }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Weapon families (each is a different piece of code, keyed by def.family)
+// ----------------------------------------------------------------------------
+const WEAPON_FAMILIES = {
+  melee_arc: {
+    fire(w, p) {
+      const range = wstat(w, 'range'), arc = wstat(w, 'arc'), dmg = wstat(w, 'damage'), kb = wstat(w, 'knockback'), stun = wstat(w, 'stun');
+      w.cd = wstat(w, 'cooldown'); w.anim = 0.18; w.angle = p.facing;
+      let hits = 0;
+      for (const e of G.enemies) {
+        const dx = e.x - p.x, dy = e.y - p.y; const d = Math.hypot(dx, dy);
+        if (d > range + e.radius) continue;
+        if (Math.abs(angDiff(Math.atan2(dy, dx), p.facing)) > arc / 2) continue;
+        const nx = dx / (d || 1), ny = dy / (d || 1);
+        damageEnemy(e, dmg, nx, ny, kb, false, stun); hits++;
+      }
+      if (hits) G.shake = Math.max(G.shake, 2);
+      G.effects.push({ kind: 'arc', x: 0, y: 0, t: 0.18, range, arc, angle: p.facing, c: w.def.color });
+    },
+  },
+  // Brick: auto-target nearest enemy, straight thrown projectile(s)
+  projectile: {
+    fire(w, p) {
+      const range = wstat(w, 'range');
+      const target = nearestEnemy(p.x, p.y, range);
+      if (!target) { w.cd = 0.1; return; }
+      w.cd = wstat(w, 'cooldown');
+      const n = wstat(w, 'amount'), sp = wstat(w, 'speed');
+      const base = Math.atan2(target.y - p.y, target.x - p.x);
+      for (let i = 0; i < n; i++) {
+        const a = base + (i - (n - 1) / 2) * 0.16;
+        G.projectiles.push({ kind: 'straight', x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 6,
+          dmg: wstat(w, 'damage'), kb: wstat(w, 'knockback'), pierce: wstat(w, 'pierce'), range, travel: 0, spin: 0, hit: new Set(), color: w.def.color, sprite: 'brick' });
+      }
+    },
+  },
+  // Molotov: lob at a random enemy in range (or a cluster), leaves a burning pool
+  thrown_zone: {
+    fire(w, p) {
+      const range = wstat(w, 'range');
+      const cands = enemiesWithin(p.x, p.y, range);
+      if (!cands.length) { w.cd = 0.15; return; }
+      w.cd = wstat(w, 'cooldown');
+      const n = wstat(w, 'amount');
+      for (let i = 0; i < n; i++) {
+        // prefer the densest target: sample a few and pick the one with most neighbours
+        let best = null, bn = -1;
+        for (let s = 0; s < 4; s++) { const c = cands[(rng() * cands.length) | 0]; const k = enemiesWithin(c.x, c.y, 50).length; if (k > bn) { bn = k; best = c; } }
+        const tx = best.x + rand(-15, 15), ty = best.y + rand(-15, 15);
+        const dist = Math.hypot(tx - p.x, ty - p.y);
+        G.projectiles.push({ kind: 'lob', sx: p.x, sy: p.y, x: p.x, y: p.y, tx, ty, z: 0, t: 0, dur: 0.35 + dist / 500, height: 40 + dist * 0.25, spin: 0, color: w.def.color, sprite: 'molotov',
+          zone: { r: wstat(w, 'area'), dmg: wstat(w, 'damage'), rate: 0.25, life: wstat(w, 'duration'), color: w.def.color, kind: 'fire' } });
+      }
+    },
+  },
+  // Firewall (evolved Molotov): lobbed at the densest cluster; lands as a burning LINE perpendicular to the throw
+  thrown_line: {
+    fire(w, p) {
+      const range = wstat(w, 'range');
+      const cands = enemiesWithin(p.x, p.y, range);
+      if (!cands.length) { w.cd = 0.15; return; }
+      w.cd = wstat(w, 'cooldown');
+      const n = wstat(w, 'amount'), len = wstat(w, 'length');
+      for (let i = 0; i < n; i++) {
+        let best = null, bn = -1;
+        for (let s = 0; s < 5; s++) { const c = cands[(rng() * cands.length) | 0]; const k = enemiesWithin(c.x, c.y, 70).length; if (k > bn) { bn = k; best = c; } }
+        const tx = best.x, ty = best.y; const dist = Math.hypot(tx - p.x, ty - p.y);
+        const ang = Math.atan2(ty - p.y, tx - p.x) + Math.PI / 2 + (i - (n - 1) / 2) * 0.5;
+        G.projectiles.push({ kind: 'lob', sx: p.x, sy: p.y, x: p.x, y: p.y, tx, ty, z: 0, t: 0, dur: 0.3 + dist / 550, height: 40 + dist * 0.25, spin: 0, color: w.def.color, sprite: 'molotov',
+          zone: { r: wstat(w, 'area'), dmg: wstat(w, 'damage'), rate: 0.25, life: wstat(w, 'duration'), color: w.def.color, kind: 'fire', line: { ang, len } } });
+      }
+    },
+  },
+  // Chain: thrown out and returns; pierces everything on both legs
+  boomerang: {
+    fire(w, p) {
+      const target = nearestEnemy(p.x, p.y, wstat(w, 'range') * 1.2);
+      w.cd = wstat(w, 'cooldown');
+      const n = wstat(w, 'amount'), sp = wstat(w, 'speed');
+      const base = target ? Math.atan2(target.y - p.y, target.x - p.x) : p.facing;
+      for (let i = 0; i < n; i++) {
+        const a = base + (i - (n - 1) / 2) * 0.5;
+        G.projectiles.push({ kind: 'boomerang', x: p.x, y: p.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, speed: sp, r: 10,
+          dmg: wstat(w, 'damage'), kb: wstat(w, 'knockback'), range: wstat(w, 'range'), travel: 0, returning: false, spin: 0, hit: new Set(), color: w.def.color, sprite: 'chain' });
+      }
+    },
+  },
+  // Banner: N banners orbit the player; each enemy can be hit again after `cooldown` seconds
+  orbit: {
+    fire(w, p) { w.cd = 1e9; if (!w.hits) w.hits = new Map(); },
+    update(w, p, dt) {
+      if (!w.hits) w.hits = new Map();
+      w.angle += wstat(w, 'speed') * dt;
+      const n = wstat(w, 'amount'), R = wstat(w, 'area'), dmg = wstat(w, 'damage'), kb = wstat(w, 'knockback'), re = wstat(w, 'cooldown');
+      const now = G.elapsed;
+      for (let i = 0; i < n; i++) {
+        const a = w.angle + i * (Math.PI * 2 / n); const bx = p.x + Math.cos(a) * R, by = p.y + Math.sin(a) * R;
+        for (const e of G.enemies) {
+          if (e.dead) continue;
+          const dx = e.x - bx, dy = e.y - by; const r = e.radius + 16;
+          if (dx * dx + dy * dy > r * r) continue;
+          const last = w.hits.get(e); if (last !== undefined && now - last < re) continue;
+          w.hits.set(e, now);
+          const ox = e.x - p.x, oy = e.y - p.y; const d = Math.hypot(ox, oy) || 1;
+          damageEnemy(e, dmg, ox / d, oy / d, kb);
+        }
+      }
+      if (G.frame % 120 === 0) for (const k of w.hits.keys()) if (k.dead) w.hits.delete(k);
+    },
+  },
+  // Megaphone: constant aura; ticks damage + stagger, continuously repels
+  aura: {
+    fire(w, p) {
+      w.cd = wstat(w, 'cooldown');
+      const R = wstat(w, 'area'), dmg = wstat(w, 'damage'), st = wstat(w, 'stagger'), stun = wstat(w, 'stun');
+      for (const e of G.enemies) {
+        if (e.dead) continue;
+        if (Math.hypot(e.x - p.x, e.y - p.y) <= R + e.radius * 0.5) { damageEnemy(e, dmg, 0, 0, 0, true, stun); e.slow = Math.max(e.slow, st); }
+      }
+      w.anim = 0.2;
+    },
+    update(w, p, dt) {
+      const R = wstat(w, 'area'), push = wstat(w, 'knockback');
+      for (const e of G.enemies) {
+        if (e.dead || e.def.solid) continue;
+        const dx = e.x - p.x, dy = e.y - p.y; const d = Math.hypot(dx, dy) || 1;
+        if (d < R) { const f = push * (1 - d / R) * 2 / (e.def.mass || 1); e.x += dx / d * f * dt; e.y += dy / d * f * dt; }
+      }
+    },
+  },
+  // Paint bomb: splatter zones at random spots near the player; slow + blind
+  random_zone: {
+    fire(w, p) {
+      w.cd = wstat(w, 'cooldown');
+      const n = wstat(w, 'amount'), range = wstat(w, 'range');
+      for (let i = 0; i < n; i++) {
+        // random nearby, but nudged toward an enemy if one is around so it is not wasted
+        let tx = p.x + rand(-range, range), ty = p.y + rand(-range, range);
+        const near = nearestEnemy(tx, ty, 120); if (near) { tx = (tx + near.x) / 2; ty = (ty + near.y) / 2; }
+        const dist = Math.hypot(tx - p.x, ty - p.y);
+        G.projectiles.push({ kind: 'lob', sx: p.x, sy: p.y, x: p.x, y: p.y, tx, ty, z: 0, t: 0, dur: 0.3 + dist / 500, height: 30 + dist * 0.25, spin: 0, color: w.def.color, sprite: 'paint',
+          zone: { r: wstat(w, 'area'), dmg: wstat(w, 'damage'), rate: 0.5, life: wstat(w, 'duration'), color: w.def.color, kind: 'paint', slow: 0.6, blind: 0.6, seed: rng() } });
+      }
+    },
+  },
+  // Smoke grenade: defensive zone that follows the player; enemies inside lose targeting
+  self_zone: {
+    fire(w, p) {
+      w.cd = wstat(w, 'cooldown');
+      spawnZone({ r: wstat(w, 'area'), dmg: 0, rate: 1, life: wstat(w, 'duration'), color: w.def.color, kind: 'smoke', follow: p }, p.x, p.y);
+    },
+  },
+  // Flare: strikes random enemies anywhere on screen (small splash)
+  strike: {
+    fire(w, p) {
+      const hw = W / 2 + 20, hh = H / 2 + 20; const cands = [];
+      for (const e of G.enemies) if (!e.dead && Math.abs(e.x - G.cam.x) < hw && Math.abs(e.y - G.cam.y) < hh) cands.push(e);
+      if (!cands.length) { w.cd = 0.2; return; }
+      w.cd = wstat(w, 'cooldown');
+      const n = Math.min(wstat(w, 'amount'), cands.length), dmg = wstat(w, 'damage'), area = wstat(w, 'area');
+      for (let i = 0; i < n; i++) {
+        const t = cands.splice((rng() * cands.length) | 0, 1)[0];
+        for (const e of enemiesWithin(t.x, t.y, area)) { const dx = e.x - t.x, dy = e.y - t.y; const d = Math.hypot(dx, dy) || 1; damageEnemy(e, dmg, dx / d, dy / d, 60); }
+        G.effects.push({ kind: 'strike', x: t.x, y: t.y, t: 0.35, r: area, c: w.def.color });
+      }
+      G.shake = Math.max(G.shake, 2);
+    },
+  },
+  // Sound system: aura; the player and any ally inside get faster cooldowns. Applied via buff() each frame.
+  cd_aura: {
+    fire(w, p) { w.cd = 1e9; },
+    buff(w, p) {
+      const R = wstat(w, 'area'), rate = 1 / (1 - wstat(w, 'cdr'));
+      p.cdRate *= rate;
+      for (const a of G.allies) if (Math.hypot(a.x - p.x, a.y - p.y) < R) a.cdRate = Math.max(a.cdRate, rate);
+    },
+  },
+  // Solidarity bloc: summons allied figures up to a cap; they fight on their own (see updateAllies)
+  summon: {
+    fire(w, p) {
+      w.cd = wstat(w, 'cooldown');
+      const mine = G.allies.filter(a => a.src === w).length;
+      const n = Math.min(wstat(w, 'amount'), wstat(w, 'max') - mine);
+      for (let i = 0; i < n; i++) {
+        const a = rand(0, 6.283);
+        makeAlly({ kind: 'bloc', src: w, sprite: 'bloc', x: p.x + Math.cos(a) * 34, y: p.y + Math.sin(a) * 34, hp: wstat(w, 'hp'), dmg: wstat(w, 'damage'), kb: wstat(w, 'knockback'),
+          atkRate: wstat(w, 'atkRate'), speed: wstat(w, 'speed'), life: wstat(w, 'duration'), expire: !w.def.permanent });
+      }
+    },
+  },
+  // Flyer drop: periodic roll; on success a weak enemy nearby is handed a flyer and switches sides
+  proc: {
+    fire(w, p) {
+      w.cd = wstat(w, 'cooldown');
+      const range = wstat(w, 'range'), thr = wstat(w, 'maxHp');
+      const cands = G.enemies.filter(e => !e.dead && !e.def.solid && e.def.hp <= thr && Math.hypot(e.x - p.x, e.y - p.y) < range);
+      if (!cands.length || rng() >= wstat(w, 'chance')) return;
+      const t = cands[(rng() * cands.length) | 0]; const dist = Math.hypot(t.x - p.x, t.y - p.y);
+      G.projectiles.push({ kind: 'lob', sx: p.x, sy: p.y, x: p.x, y: p.y, tx: t.x, ty: t.y, z: 0, t: 0, dur: 0.25 + dist / 600, height: 30 + dist * 0.2, spin: 0, color: w.def.color, sprite: 'flyer',
+        target: t, onLand: pr => { if (!pr.target.dead) convertEnemyToAlly(pr.target); } });
+    },
+  },
+};
+
+// ----------------------------------------------------------------------------
+// Enemy behaviors keyed by def.behavior
+// ----------------------------------------------------------------------------
+function moveToward(e, tx, ty, dt, speedMul) {
+  const dx = tx - e.x, dy = ty - e.y; const d = Math.hypot(dx, dy) || 1;
+  const sp = e.speed * (speedMul || 1) * (e.slow > 0 ? 0.6 : 1) * (e.buff ? 1.3 : 1) * (e.acq || 1);
+  const step = Math.min(d, sp * dt);
+  e.x += dx / d * step; e.y += dy / d * step;
+}
+// blinded enemies (paint) aim at a wrong spot; used by every chasing behavior
+function targetOf(e, p) {
+  if (e.blind > 0) { const a = e.wanderA + e.step * 0.3; return { x: p.x + Math.cos(a) * 90, y: p.y + Math.sin(a) * 90 }; }
+  return p;
+}
+const ENEMY_BEHAVIORS = {
+  chaser(e, p, dt) {
+    if (e.kb > 0) return;
+    const t = targetOf(e, p); moveToward(e, t.x, t.y, dt, 1);
+  },
+  // inside smoke: no targeting, drift slowly in a private wander direction
+  lost(e, p, dt) {
+    if (e.kb > 0) return;
+    e.wanderA += Math.sin(e.step * 0.7) * dt * 1.5;
+    moveToward(e, e.x + Math.cos(e.wanderA) * 30, e.y + Math.sin(e.wanderA) * 30, dt, 0.45);
+  },
+  // suit: hangs back at holdDist, no attack, buffs nearby enemies (handled in update)
+  support(e, p, dt) {
+    if (e.kb > 0) return;
+    const d = Math.hypot(p.x - e.x, p.y - e.y);
+    if (d > e.def.holdDist + 20) moveToward(e, p.x, p.y, dt, 1);
+    else if (d < e.def.holdDist - 30) moveToward(e, e.x * 2 - p.x, e.y * 2 - p.y, dt, 0.8);
+    else { const a = Math.atan2(e.y - p.y, e.x - p.x) + 0.6; moveToward(e, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, dt, 0.5); }
+  },
+  // propagandist: keeps distance, lobs leaflets that slow the player
+  ranged(e, p, dt) {
+    e.shotCd -= dt;
+    const d = Math.hypot(p.x - e.x, p.y - e.y);
+    if (e.kb <= 0) {
+      if (d > e.def.holdDist) moveToward(e, p.x, p.y, dt, 1);
+      else if (d < e.def.fleeDist) moveToward(e, e.x * 2 - p.x, e.y * 2 - p.y, dt, 0.9);
+      else { const a = Math.atan2(e.y - p.y, e.x - p.x) + 0.5; moveToward(e, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, dt, 0.45); }
+    }
+    if (e.shotCd <= 0 && d < e.def.holdDist + 80 && G.alive) {
+      e.shotCd = e.def.shotCd * rand(0.85, 1.15);
+      const t = targetOf(e, p); const a = Math.atan2(t.y - e.y, t.x - e.x) + (e.blind > 0 ? rand(-0.6, 0.6) : rand(-0.08, 0.08));
+      const s = e.def.shot;
+      G.eprojectiles.push({ x: e.x, y: e.y - 8, vx: Math.cos(a) * s.speed, vy: Math.sin(a) * s.speed, r: 5, dmg: s.dmg * (e.buff ? 1.3 : 1), debuff: s.debuff, life: s.life, spin: 0 });
+    }
+  },
+  // revealed nipster: fast chaser that detours to turn any bystander it can reach
+  nipster(e, p, dt) {
+    e.convCd -= dt;
+    if (e.kb > 0) return;
+    let mark = null, md = e.def.convertRadius * 1.5;
+    if (e.convCd <= 0) for (const b of G.bystanders) { if (b.nip) continue; const d = Math.hypot(b.x - e.x, b.y - e.y); if (d < md) { md = d; mark = b; } }
+    if (mark) {
+      moveToward(e, mark.x, mark.y, dt, 1);
+      if (md < e.radius + mark.radius + 2) { convertBystander(mark); e.convCd = e.def.convertCd; }
+      return;
+    }
+    const t = targetOf(e, p); moveToward(e, t.x, t.y, dt, 1);
+  },
+  // kettle: a wall segment that slowly closes in on the player
+  kettle(e, p, dt) {
+    if (e.kb > 0) return;
+    const d = Math.hypot(p.x - e.x, p.y - e.y);
+    if (d > 60) moveToward(e, p.x, p.y, dt, 1);
+  },
+  // trolls: fast, with a wobbling sideways component so the swarm spreads
+  jitter(e, p, dt) {
+    if (e.kb > 0) return;
+    const t = targetOf(e, p);
+    const dx = t.x - e.x, dy = t.y - e.y; const d = Math.hypot(dx, dy) || 1;
+    const wob = Math.sin(e.step * 1.7) * 0.6;
+    const tx = e.x + (dx / d - dy / d * wob) * 40, ty = e.y + (dy / d + dx / d * wob) * 40;
+    moveToward(e, tx, ty, dt, 1);
+  },
+  // torchbearers: a rank marches as one; the group anchor advances, each member
+  // holds its slot. If a member is knocked far out of rank it catches up faster.
+  formation(e, p, dt) {
+    const g = e.group;
+    if (g.frame !== G.frame) {
+      g.frame = G.frame;
+      const dx = p.x - g.x, dy = p.y - g.y; const d = Math.hypot(dx, dy) || 1;
+      const step = Math.min(d, g.speed * dt); g.x += dx / d * step; g.y += dy / d * step;
+    }
+    if (e.kb > 0) return;
+    const tx = g.x + e.ox, ty = g.y + e.oy; const d = Math.hypot(tx - e.x, ty - e.y);
+    if (d > 4) moveToward(e, tx, ty, dt, d > 60 ? 2.2 : 1.4);
+  },
+};
+
+// ----------------------------------------------------------------------------
+// Rendering (canvas primitives only)
+// ----------------------------------------------------------------------------
+function draw() {
+  ctx.fillStyle = '#1b1c22'; ctx.fillRect(0, 0, W, H);
+  const p = G.player;
+  const sx = (G.shake > 0) ? (rng() - 0.5) * G.shake : 0, sy = (G.shake > 0) ? (rng() - 0.5) * G.shake : 0;
+  const ox = W / 2 - G.cam.x + sx, oy = H / 2 - G.cam.y + sy;
+  ctx.save(); ctx.translate(ox, oy);
+
+  // ground: cobble grid + occasional posters
+  const gs = 64; const x0 = Math.floor((G.cam.x - W / 2) / gs) * gs - gs, y0 = Math.floor((G.cam.y - H / 2) / gs) * gs - gs;
+  ctx.strokeStyle = '#24252d'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = x0; x < x0 + W + gs * 3; x += gs) { ctx.moveTo(x, y0); ctx.lineTo(x, y0 + H + gs * 3); }
+  for (let y = y0; y < y0 + H + gs * 3; y += gs) { ctx.moveTo(x0, y); ctx.lineTo(x0 + W + gs * 3, y); }
+  ctx.stroke();
+  for (let x = x0; x < x0 + W + gs * 3; x += gs) for (let y = y0; y < y0 + H + gs * 3; y += gs) {
+    const h = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+    if ((h % 17) === 0) { ctx.fillStyle = (h % 3 === 0) ? '#3a2a2a' : '#2a2f3a'; ctx.fillRect(x + 10 + (h % 20), y + 8 + (h % 13), 14, 18); }
+    else if ((h % 23) === 1) { ctx.fillStyle = '#22232a'; ctx.fillRect(x + 4, y + 4, gs - 8, gs - 8); }
+  }
+
+  // zones (burning pools) below everything
+  for (const z of G.zones) drawZone(z);
+
+  // effects below entities
+  for (const f of G.effects) {
+    if (f.kind === 'arc') {
+      const k = f.t / 0.18;
+      ctx.fillStyle = 'rgba(216,176,112,' + (0.45 * k) + ')';
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.arc(p.x, p.y, f.range, f.angle - f.arc / 2, f.angle + f.arc / 2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,230,180,' + (0.8 * k) + ')'; ctx.lineWidth = 3; ctx.beginPath();
+      ctx.arc(p.x, p.y, f.range - 2, f.angle - f.arc / 2, f.angle + f.arc / 2); ctx.stroke();
+    }
+  }
+
+  // gems
+  for (const g of G.gems) {
+    const s = g.v >= 8 ? 6 : g.v >= 3 ? 5 : 4; const bob = Math.sin(g.t * 5) * 1.5;
+    ctx.fillStyle = gemColor(g.v); ctx.beginPath();
+    ctx.moveTo(g.x, g.y - s + bob); ctx.lineTo(g.x + s * 0.7, g.y + bob); ctx.lineTo(g.x, g.y + s + bob); ctx.lineTo(g.x - s * 0.7, g.y + bob); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(g.x - 1, g.y - s + 1 + bob, 2, 2);
+  }
+
+  // chests (elite drops)
+  for (const c of G.chests) {
+    const bob = Math.sin(c.t * 4) * 2; const y = c.y + bob;
+    ctx.strokeStyle = 'rgba(255,208,64,' + (0.25 + 0.2 * Math.sin(c.t * 6)) + ')'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c.x, c.y, 18 + Math.sin(c.t * 3) * 3, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(c.x, c.y + 9, 12, 4, 0, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#7a4a1e'; ctx.fillRect(c.x - 11, y - 6, 22, 14);
+    ctx.fillStyle = '#9a6030'; ctx.fillRect(c.x - 11, y - 9, 22, 5);
+    ctx.fillStyle = '#ffd040'; ctx.fillRect(c.x - 11, y - 4, 22, 2); ctx.fillRect(c.x - 2, y - 6, 4, 6);
+  }
+
+  // enemies, bystanders and allies (sorted by y for cheap depth)
+  const list = G.enemies.concat(G.bystanders, G.allies).sort((a, b) => a.y - b.y);
+  for (const e of list) {
+    if (e.ally) drawAlly(e);
+    else if (e.by) drawBystander(e);
+    else {
+      if (e.elite) { ctx.save(); ctx.translate(e.x, e.y); ctx.scale(ELITE_DEF.sizeMul, ELITE_DEF.sizeMul); ctx.translate(-e.x, -e.y);
+        ctx.strokeStyle = 'rgba(255,208,64,0.6)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y + 12, 12, 0, 6.283); ctx.stroke(); }
+      ENEMY_SPRITES[e.def.sprite](e);
+      if (e.elite) ctx.restore();
+      if (e.stun > 0) { ctx.fillStyle = '#ffe080'; for (let i = 0; i < 3; i++) { const a = G.elapsed * 6 + i * 2.09; ctx.beginPath(); ctx.arc(e.x + Math.cos(a) * 9, e.y - 24 + Math.sin(a) * 3, 2, 0, 6.283); ctx.fill(); } }
+    }
+  }
+  drawPlayer(p);
+  drawPlayerWeapons(p);
+
+  // projectiles
+  for (const pr of G.projectiles) PROJECTILE_SPRITES[pr.sprite](pr);
+  for (const pr of G.eprojectiles) drawEnemyProjectile(pr);
+
+  // flare strikes and nipster reveals
+  for (const f of G.effects) {
+    if (f.kind === 'strike') {
+      const k = f.t / 0.35;
+      ctx.strokeStyle = 'rgba(255,60,80,' + (0.9 * k) + ')'; ctx.lineWidth = 3 + 4 * k; ctx.beginPath(); ctx.moveTo(f.x + 40 * (1 - k), f.y - 320); ctx.lineTo(f.x, f.y); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,220,200,' + (0.7 * k) + ')'; ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (1.3 - k * 0.6), 0, 6.283); ctx.fill();
+      ctx.fillStyle = 'rgba(255,60,80,' + (0.35 * k) + ')'; ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (1.6 - k), 0, 6.283); ctx.fill();
+    } else if (f.kind === 'reveal') {
+      const k = 1 - f.t / 0.6;
+      ctx.strokeStyle = 'rgba(255,64,96,' + (1 - k) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(f.x, f.y, 10 + k * 50, 0, 6.283); ctx.stroke();
+    } else if (f.kind === 'evolve') {
+      const k = 1 - f.t / 1.2;
+      ctx.strokeStyle = f.c; ctx.globalAlpha = 1 - k; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.x, p.y, 14 + k * 120, 0, 6.283); ctx.stroke();
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, 14 + k * 70, 0, 6.283); ctx.stroke();
+      for (let i = 0; i < 8; i++) { const a = i * 0.785 + k * 2; ctx.beginPath(); ctx.moveTo(p.x + Math.cos(a) * 20, p.y + Math.sin(a) * 20); ctx.lineTo(p.x + Math.cos(a) * (30 + k * 90), p.y + Math.sin(a) * (30 + k * 90)); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // burst effects & floating text
+  for (const f of G.effects) if (f.kind === 'burst') {
+    const k = 1 - f.t / 0.35; ctx.strokeStyle = f.c; ctx.globalAlpha = Math.max(0, 1 - k); ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) { const a = i * 1.047; ctx.beginPath(); ctx.moveTo(f.x + Math.cos(a) * 6 * k * 3, f.y + Math.sin(a) * 6 * k * 3); ctx.lineTo(f.x + Math.cos(a) * (10 + 18 * k), f.y + Math.sin(a) * (10 + 18 * k)); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+  for (const f of G.texts) { ctx.globalAlpha = Math.min(1, f.t * 2); ctx.fillStyle = f.c; ctx.fillText(f.s, f.x, f.y); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  drawHud();
+  if (G.levelUp) drawLevelUp();
+  if (joy.active && !autoplay) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(joy.bx, joy.by, joy.radius, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.beginPath(); ctx.arc(joy.kx, joy.ky, 18, 0, 6.283); ctx.fill();
+  }
+}
+
+function drawZone(z) {
+  const k = 1 - z.t / z.life;
+  if (z.kind === 'paint') {
+    // splatter: a main blob plus a ring of satellite drips, seeded so it does not jitter
+    ctx.fillStyle = 'rgba(255,64,192,' + (0.22 + 0.25 * k) + ')';
+    ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, 6.283); ctx.fill();
+    ctx.fillStyle = 'rgba(255,120,220,' + (0.3 * k + 0.1) + ')';
+    for (let i = 0; i < 7; i++) { const a = z.seed * 6.283 + i * 0.9; const rr = z.r * (0.75 + ((i * 3) % 4) * 0.12); ctx.beginPath(); ctx.arc(z.x + Math.cos(a) * rr, z.y + Math.sin(a) * rr, 4 + (i % 3) * 2, 0, 6.283); ctx.fill(); }
+    return;
+  }
+  if (z.kind === 'smoke') {
+    const puff = 0.9 + Math.sin(z.t * 3) * 0.1; const a0 = Math.min(1, z.t * 3) * Math.min(1, (z.life - z.t) * 1.5);
+    ctx.fillStyle = 'rgba(190,196,206,' + (0.32 * a0) + ')';
+    ctx.beginPath(); ctx.arc(z.x, z.y, z.r * puff, 0, 6.283); ctx.fill();
+    ctx.fillStyle = 'rgba(220,224,230,' + (0.22 * a0) + ')';
+    for (let i = 0; i < 6; i++) { const a = i * 1.047 + z.t * 0.6; const rr = z.r * 0.55; ctx.beginPath(); ctx.arc(z.x + Math.cos(a) * rr, z.y + Math.sin(a) * rr, z.r * 0.42, 0, 6.283); ctx.fill(); }
+    return;
+  }
+  const flick = 0.85 + Math.sin(z.t * 20) * 0.15;
+  if (z.line) {
+    // firewall: a burning strip with flames along its length
+    const L = z.line.len; ctx.save(); ctx.translate(z.x, z.y); ctx.rotate(z.line.ang);
+    ctx.fillStyle = 'rgba(255,90,20,' + (0.3 * k * flick + 0.08) + ')'; ctx.beginPath(); ctx.roundRect(-L / 2, -z.r, L, z.r * 2, z.r); ctx.fill();
+    ctx.fillStyle = 'rgba(255,200,60,' + (0.28 * k * flick) + ')'; ctx.beginPath(); ctx.roundRect(-L / 2, -z.r * 0.45, L, z.r * 0.9, z.r * 0.45); ctx.fill();
+    ctx.fillStyle = 'rgba(255,160,40,' + (0.75 * k) + ')';
+    const n = Math.max(4, (L / 18) | 0);
+    for (let i = 0; i < n; i++) { const fx = -L / 2 + (i + 0.5) * L / n; const h = 9 + Math.sin(z.t * 14 + i * 1.3) * 4; ctx.beginPath(); ctx.moveTo(fx - 4, 2); ctx.lineTo(fx, -h); ctx.lineTo(fx + 4, 2); ctx.closePath(); ctx.fill(); }
+    ctx.restore(); return;
+  }
+  ctx.fillStyle = 'rgba(255,90,20,' + (0.28 * k * flick + 0.08) + ')';
+  ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, 6.283); ctx.fill();
+  ctx.fillStyle = 'rgba(255,200,60,' + (0.25 * k * flick) + ')';
+  ctx.beginPath(); ctx.arc(z.x, z.y, z.r * 0.55, 0, 6.283); ctx.fill();
+  // little flames
+  ctx.fillStyle = 'rgba(255,160,40,' + (0.7 * k) + ')';
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.047 + z.t * 2; const rr = z.r * (0.3 + 0.5 * ((i * 7 + 3) % 5) / 5);
+    const fx = z.x + Math.cos(a) * rr, fy = z.y + Math.sin(a) * rr; const h = 6 + Math.sin(z.t * 15 + i) * 3;
+    ctx.beginPath(); ctx.moveTo(fx - 3, fy); ctx.lineTo(fx, fy - h); ctx.lineTo(fx + 3, fy); ctx.closePath(); ctx.fill();
+  }
+}
+
+const PROJECTILE_SPRITES = {
+  brick(pr) {
+    ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(pr.spin);
+    ctx.fillStyle = pr.color; ctx.fillRect(-7, -4, 14, 8);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-7, -1, 14, 1); ctx.fillRect(-1, -4, 1, 3); ctx.fillRect(2, -1, 1, 4);
+    ctx.restore();
+  },
+  molotov(pr) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(pr.x, pr.y, 5, 2.5, 0, 0, 6.283); ctx.fill();
+    ctx.save(); ctx.translate(pr.x, pr.y - pr.z); ctx.rotate(pr.spin);
+    ctx.fillStyle = '#6bb86b'; ctx.fillRect(-3, -7, 6, 14);
+    ctx.fillStyle = '#ffd040'; ctx.beginPath(); ctx.arc(0, -9, 3, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#ff6020'; ctx.beginPath(); ctx.arc(0, -11, 2, 0, 6.283); ctx.fill();
+    ctx.restore();
+  },
+  chain(pr) {
+    const p = G.player;
+    // links back toward the player
+    ctx.strokeStyle = pr.color; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(pr.x, pr.y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(pr.spin);
+    ctx.strokeStyle = '#d0d4dc'; ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse((i - 1) * 7, 0, 5, 3, 0, 0, 6.283); ctx.stroke(); }
+    ctx.restore();
+  },
+  flyer(pr) {
+    ctx.save(); ctx.translate(pr.x, pr.y - pr.z); ctx.rotate(pr.spin * 0.5);
+    ctx.fillStyle = '#f4ecd8'; ctx.fillRect(-5, -6, 10, 12);
+    ctx.fillStyle = '#c81e1e'; ctx.fillRect(-5, -6, 10, 3); ctx.fillStyle = '#333'; ctx.fillRect(-3, 0, 6, 1); ctx.fillRect(-3, 3, 6, 1);
+    ctx.restore();
+  },
+  paint(pr) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(pr.x, pr.y, 5, 2.5, 0, 0, 6.283); ctx.fill();
+    ctx.save(); ctx.translate(pr.x, pr.y - pr.z); ctx.rotate(pr.spin);
+    ctx.fillStyle = pr.color; ctx.beginPath(); ctx.arc(0, 0, 6, 0, 6.283); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(-2, -4, 2, 2);
+    ctx.restore();
+  },
+};
+function drawEnemyProjectile(pr) {
+  // leaflet: a fluttering white sheet with a blue stripe
+  ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(pr.spin);
+  ctx.fillStyle = '#f0f0f4'; ctx.fillRect(-5, -6, 10, 12);
+  ctx.fillStyle = '#2a4fd0'; ctx.fillRect(-5, -6, 10, 3);
+  ctx.fillStyle = '#888'; ctx.fillRect(-3, 0, 6, 1); ctx.fillRect(-3, 3, 6, 1);
+  ctx.restore();
+}
+// weapons that draw something attached to the player (orbiters, auras)
+function drawPlayerWeapons(p) {
+  for (const w of p.weapons) {
+    const fam = w.def.family;
+    if (fam === 'melee_arc') {
+      const a = w.anim > 0 ? w.angle + (1 - w.anim / 0.18 - 0.5) * wstat(w, 'arc') : p.facing + 0.9;
+      ctx.strokeStyle = '#c8a060'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(a) * 8, p.y + Math.sin(a) * 8); ctx.lineTo(p.x + Math.cos(a) * 30, p.y + Math.sin(a) * 30); ctx.stroke();
+    } else if (fam === 'orbit') {
+      const n = wstat(w, 'amount'), R = wstat(w, 'area');
+      for (let i = 0; i < n; i++) {
+        const a = w.angle + i * (Math.PI * 2 / n); const bx = p.x + Math.cos(a) * R, by = p.y + Math.sin(a) * R;
+        ctx.save(); ctx.translate(bx, by); ctx.rotate(a + Math.PI / 2);
+        // pole + red/black banner
+        ctx.strokeStyle = '#d8d0c0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(14, 0); ctx.stroke();
+        const wave = Math.sin(G.elapsed * 12 + i) * 2;
+        ctx.fillStyle = '#e02020'; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(14, 0); ctx.lineTo(14 + wave, -9); ctx.lineTo(-14 - wave, -9); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#111'; ctx.beginPath(); ctx.moveTo(-14, -9); ctx.lineTo(14, -9); ctx.lineTo(14 + wave, -18); ctx.lineTo(-14 - wave, -18); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    } else if (fam === 'aura') {
+      const R = wstat(w, 'area'); const pulse = w.anim > 0 ? w.anim / 0.2 : 0;
+      ctx.strokeStyle = 'rgba(255,208,64,' + (0.25 + pulse * 0.5) + ')'; ctx.lineWidth = 2 + pulse * 3;
+      ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 6.283); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,208,64,' + (0.05 + pulse * 0.08) + ')'; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 6.283); ctx.fill();
+      // sound waves
+      for (let i = 1; i <= 2; i++) { const rr = R * (0.35 + ((G.elapsed * 0.8 + i * 0.5) % 1) * 0.65); ctx.strokeStyle = 'rgba(255,220,100,' + (0.35 * (1 - rr / R)) + ')'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, 6.283); ctx.stroke(); }
+      // megaphone in the off hand
+      const a = p.facing - 0.9; ctx.save(); ctx.translate(p.x + Math.cos(a) * 11, p.y + Math.sin(a) * 11); ctx.rotate(p.facing);
+      ctx.fillStyle = '#ffd040'; ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(10, -6); ctx.lineTo(10, 6); ctx.lineTo(0, 3); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else if (fam === 'cd_aura') {
+      const R = wstat(w, 'area'); const beat = 0.5 + 0.5 * Math.abs(Math.sin(G.elapsed * 7));
+      ctx.strokeStyle = 'rgba(64,224,208,' + (0.22 + beat * 0.2) + ')'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]); ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(64,224,208,0.04)'; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 6.283); ctx.fill();
+      // speaker stack carried behind the player
+      const bx = p.x - 14, by = p.y - 4;
+      ctx.fillStyle = '#202024'; ctx.fillRect(bx - 5, by - 8, 10, 16);
+      ctx.fillStyle = '#40e0d0'; ctx.beginPath(); ctx.arc(bx, by - 3, 2.5 + beat, 0, 6.283); ctx.fill(); ctx.beginPath(); ctx.arc(bx, by + 4, 1.5 + beat * 0.5, 0, 6.283); ctx.fill();
+    }
+  }
+}
+
+function drawPlayer(p) {
+  const bob = p.moving ? Math.sin(p.step) * 2 : 0;
+  const x = p.x, y = p.y + bob;
+  if (p.hurt > 0 && Math.floor(p.hurt * 30) % 2 === 0) ctx.globalAlpha = 0.5;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(p.x, p.y + 14, 11, 4, 0, 0, 6.283); ctx.fill();
+  // legs
+  ctx.fillStyle = '#161618'; ctx.fillRect(x - 7, y + 4, 5, 10); ctx.fillRect(x + 2, y + 4, 5, 10);
+  // hoodie body
+  ctx.fillStyle = '#0d0d10'; ctx.beginPath(); ctx.roundRect(x - 10, y - 6, 20, 14, 4); ctx.fill();
+  // red scarf
+  ctx.fillStyle = '#c81e1e'; ctx.fillRect(x - 8, y - 8, 16, 4);
+  // hood/head
+  ctx.fillStyle = '#0d0d10'; ctx.beginPath(); ctx.arc(x, y - 13, 9, 0, 6.283); ctx.fill();
+  // mask band with eyes
+  ctx.fillStyle = '#2a2a30'; ctx.fillRect(x - 7, y - 16, 14, 5);
+  ctx.fillStyle = '#f0f0f0';
+  const ex = Math.cos(p.facing) * 2, ey = Math.sin(p.facing) * 1;
+  ctx.fillRect(x - 4 + ex, y - 15 + ey, 2, 2); ctx.fillRect(x + 2 + ex, y - 15 + ey, 2, 2);
+  ctx.globalAlpha = 1;
+}
+
+function drawHpBar(e, x, y, w) {
+  if (e.hp < e.maxHp) {
+    ctx.fillStyle = '#300'; ctx.fillRect(x - w / 2, y, w, 3);
+    ctx.fillStyle = '#e33'; ctx.fillRect(x - w / 2, y, w * Math.max(0, e.hp / e.maxHp), 3);
+  }
+}
+const ENEMY_SPRITES = {
+  goon(e) {
+    const bob = Math.sin(e.step) * 1.5; const x = e.x, y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+    const flash = e.hurt > 0;
+    // boots + jeans
+    ctx.fillStyle = flash ? '#fff' : '#26262c'; ctx.fillRect(x - 6, y + 3, 4, 8); ctx.fillRect(x + 2, y + 3, 4, 8);
+    ctx.fillStyle = flash ? '#fff' : e.def.accent; ctx.fillRect(x - 7, y + 9, 5, 3); ctx.fillRect(x + 2, y + 9, 5, 3);
+    // bomber jacket (party blue)
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.beginPath(); ctx.roundRect(x - 9, y - 6, 18, 12, 3); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#e07a20'; ctx.fillRect(x - 2, y - 6, 4, 12); // orange lining
+    // bald head
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.arc(x, y - 12, 7, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#222'; ctx.fillRect(x - 4, y - 13, 2, 2); ctx.fillRect(x + 2, y - 13, 2, 2);
+    ctx.fillRect(x - 3, y - 9, 6, 1);
+    drawHpBar(e, x, y - 23, 18);
+  },
+  torch(e) {
+    const bob = Math.sin(e.step * 0.6) * 1; const x = e.x, y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 13, 10, 3, 0, 0, 6.283); ctx.fill();
+    const flash = e.hurt > 0;
+    // torch glow
+    const tx = x + 10, ty = y - 20 + Math.sin(e.step * 2) * 1;
+    ctx.fillStyle = 'rgba(255,150,40,0.18)'; ctx.beginPath(); ctx.arc(tx, ty, 16, 0, 6.283); ctx.fill();
+    // legs
+    ctx.fillStyle = flash ? '#fff' : '#1a1a20'; ctx.fillRect(x - 6, y + 3, 4, 9); ctx.fillRect(x + 2, y + 3, 4, 9);
+    // long dark coat with party-blue armband
+    ctx.fillStyle = flash ? '#fff' : '#1a1f3a'; ctx.beginPath(); ctx.roundRect(x - 10, y - 8, 20, 16, 3); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.fillRect(x - 10, y - 4, 4, 5);
+    // head with cap
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.arc(x, y - 14, 7, 0, 6.283); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#101018'; ctx.fillRect(x - 8, y - 20, 16, 4); ctx.fillRect(x - 8, y - 17, 5, 2);
+    ctx.fillStyle = '#222'; ctx.fillRect(x - 4, y - 14, 2, 2); ctx.fillRect(x + 2, y - 14, 2, 2);
+    // torch: stick + flame
+    ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x + 9, y - 2); ctx.lineTo(tx, ty + 4); ctx.stroke();
+    ctx.fillStyle = e.def.accent; ctx.beginPath(); ctx.moveTo(tx - 4, ty + 4); ctx.lineTo(tx, ty - 8 - Math.sin(e.step * 3) * 2); ctx.lineTo(tx + 4, ty + 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ff5020'; ctx.beginPath(); ctx.moveTo(tx - 2, ty + 3); ctx.lineTo(tx, ty - 3); ctx.lineTo(tx + 2, ty + 3); ctx.closePath(); ctx.fill();
+    drawHpBar(e, x, y - 26, 20);
+  },
+  troll(e) {
+    const bob = Math.sin(e.step * 1.5) * 2; const x = e.x, y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 8, 6, 2, 0, 0, 6.283); ctx.fill();
+    const flash = e.hurt > 0;
+    // tiny body (blue hoodie) + green face
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.beginPath(); ctx.roundRect(x - 5, y - 2, 10, 8, 2); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.arc(x, y - 6, 5, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#222'; ctx.fillRect(x - 3, y - 7, 2, 2); ctx.fillRect(x + 1, y - 7, 2, 2);
+    ctx.fillStyle = '#c04040'; ctx.fillRect(x - 2, y - 4, 4, 1);
+    // spiky hair
+    ctx.fillStyle = flash ? '#fff' : '#ff40c0';
+    ctx.beginPath(); ctx.moveTo(x - 4, y - 9); ctx.lineTo(x - 2, y - 14); ctx.lineTo(x, y - 9); ctx.lineTo(x + 2, y - 14); ctx.lineTo(x + 4, y - 9); ctx.closePath(); ctx.fill();
+    drawHpBar(e, x, y - 17, 12);
+  },
+  suit(e) {
+    const bob = Math.sin(e.step * 0.5) * 1; const x = e.x, y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 13, 10, 3, 0, 0, 6.283); ctx.fill();
+    // buff radius (faint) so the player can read what it does
+    ctx.strokeStyle = 'rgba(80,120,255,0.18)'; ctx.lineWidth = 1; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.arc(e.x, e.y, e.def.buffRadius, 0, 6.283); ctx.stroke(); ctx.setLineDash([]);
+    const flash = e.hurt > 0;
+    ctx.fillStyle = flash ? '#fff' : '#14245a'; ctx.fillRect(x - 6, y + 3, 5, 10); ctx.fillRect(x + 1, y + 3, 5, 10);
+    // blue suit jacket, white shirt, red tie
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.beginPath(); ctx.roundRect(x - 11, y - 8, 22, 16, 3); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#f4f4f8'; ctx.beginPath(); ctx.moveTo(x - 4, y - 8); ctx.lineTo(x + 4, y - 8); ctx.lineTo(x, y + 2); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : e.def.accent; ctx.fillRect(x - 1, y - 7, 2, 9);
+    // head with neat side-parted hair
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.arc(x, y - 14, 7, 0, 6.283); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#3a2a1a'; ctx.beginPath(); ctx.arc(x, y - 16, 7, Math.PI, 0); ctx.fill(); ctx.fillRect(x - 7, y - 16, 14, 2);
+    ctx.fillStyle = '#222'; ctx.fillRect(x - 4, y - 14, 2, 2); ctx.fillRect(x + 2, y - 14, 2, 2);
+    // party pin
+    ctx.fillStyle = '#ff4040'; ctx.beginPath(); ctx.arc(x - 7, y - 4, 1.8, 0, 6.283); ctx.fill();
+    drawHpBar(e, x, y - 26, 22);
+  },
+  prop(e) {
+    const bob = Math.sin(e.step) * 1.2; const x = e.x, y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+    const flash = e.hurt > 0;
+    ctx.fillStyle = flash ? '#fff' : '#2a2a30'; ctx.fillRect(x - 6, y + 3, 4, 8); ctx.fillRect(x + 2, y + 3, 4, 8);
+    // blue windbreaker, white leaflet stack under one arm
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.beginPath(); ctx.roundRect(x - 9, y - 6, 18, 12, 3); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : e.def.accent; ctx.fillRect(x - 13, y - 4, 7, 9);
+    ctx.fillStyle = '#2a4fd0'; ctx.fillRect(x - 13, y - 4, 7, 2);
+    // head with glasses and cap
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.arc(x, y - 12, 7, 0, 6.283); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#1a2a70'; ctx.beginPath(); ctx.arc(x, y - 14, 7, Math.PI, 0); ctx.fill(); ctx.fillRect(x - 2, y - 15, 10, 2);
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.strokeRect(x - 5.5, y - 13.5, 4, 3); ctx.strokeRect(x + 1.5, y - 13.5, 4, 3);
+    // throwing arm telegraph
+    if (e.shotCd < 0.4) { ctx.fillStyle = '#f4f4f4'; ctx.fillRect(x + 8, y - 10 - (0.4 - e.shotCd) * 20, 5, 6); }
+    drawHpBar(e, x, y - 23, 18);
+  },
+  nipster(e) {
+    const bob = Math.sin(e.step * 1.3) * 2; const y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+    drawCivilian(e.x, y, e.hue, e.hair, true, e.hurt > 0);
+    // the tell, now that it is out: party-blue bandana and a little flag
+    ctx.fillStyle = e.hurt > 0 ? '#fff' : '#2a4fd0'; ctx.fillRect(e.x - 7, y - 16, 14, 3);
+    ctx.strokeStyle = '#ccc'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(e.x + 9, y - 2); ctx.lineTo(e.x + 9, y - 20); ctx.stroke();
+    ctx.fillStyle = '#2a4fd0'; ctx.fillRect(e.x + 9, y - 20, 7, 5);
+    drawHpBar(e, e.x, y - 25, 18);
+  },
+  recruit(e) {
+    const bob = Math.sin(e.step) * 1.5; const y = e.y + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(e.x, e.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+    drawCivilian(e.x, y, e.hue, e.hair, true, e.hurt > 0);
+    drawHpBar(e, e.x, y - 23, 18);
+  },
+  kettle(e) {
+    // a riot-shield segment: dark blue body, pale shield face, helmet
+    const x = e.x, y = e.y;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + 13, 12, 3, 0, 0, 6.283); ctx.fill();
+    const flash = e.hurt > 0;
+    ctx.fillStyle = flash ? '#fff' : e.def.color; ctx.fillRect(x - 8, y - 4, 16, 16);
+    ctx.fillStyle = flash ? '#fff' : e.def.skin; ctx.beginPath(); ctx.roundRect(x - 13, y - 12, 26, 24, 3); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(x - 10, y - 9, 4, 18);
+    ctx.strokeStyle = flash ? '#fff' : '#20408a'; ctx.lineWidth = 2; ctx.strokeRect(x - 13, y - 12, 26, 24);
+    ctx.fillStyle = flash ? '#fff' : '#101830'; ctx.beginPath(); ctx.arc(x, y - 15, 7, Math.PI, 0); ctx.fill(); ctx.fillRect(x - 7, y - 15, 14, 3);
+    ctx.fillStyle = e.def.accent; ctx.fillRect(x - 5, y - 15, 10, 2);
+    drawHpBar(e, x, y - 26, 26);
+  },
+};
+
+// civilians: varied muted clothing; hostile variants get the party-blue armband and a hard stare
+function drawCivilian(x, y, hue, hair, hostile, flash) {
+  const pal = BYSTANDER_DEF.palette[hue] || BYSTANDER_DEF.palette[0]; const hc = BYSTANDER_DEF.hair[hair] || BYSTANDER_DEF.hair[0];
+  ctx.fillStyle = flash ? '#fff' : pal.pants; ctx.fillRect(x - 6, y + 3, 4, 9); ctx.fillRect(x + 2, y + 3, 4, 9);
+  ctx.fillStyle = flash ? '#fff' : pal.top; ctx.beginPath(); ctx.roundRect(x - 9, y - 6, 18, 12, 3); ctx.fill();
+  ctx.fillStyle = flash ? '#fff' : '#e8c2a0'; ctx.beginPath(); ctx.arc(x, y - 12, 7, 0, 6.283); ctx.fill();
+  ctx.fillStyle = flash ? '#fff' : hc; ctx.beginPath(); ctx.arc(x, y - 14, 7, Math.PI, 0); ctx.fill(); ctx.fillRect(x - 7, y - 14, 14, 2);
+  ctx.fillStyle = '#222'; ctx.fillRect(x - 4, y - 12, 2, 2); ctx.fillRect(x + 2, y - 12, 2, 2);
+  if (hostile) {
+    ctx.fillStyle = flash ? '#fff' : '#2a4fd0'; ctx.fillRect(x - 9, y - 3, 4, 5);
+    ctx.fillStyle = '#222'; ctx.fillRect(x - 5, y - 14, 4, 1); ctx.fillRect(x + 1, y - 14, 4, 1);
+  }
+}
+function drawBystander(b) {
+  const bob = b.idle > 0 ? 0 : Math.sin(b.step) * 1.5; const y = b.y + bob;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(b.x, b.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+  drawCivilian(b.x, y, b.hue, b.hair, false, false);
+}
+const ALLY_SPRITES = {
+  bloc(a) {
+    const bob = Math.sin(a.step) * 1.5; const x = a.x, y = a.y + bob; const flash = a.hurt > 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(a.x, a.y + 12, 9, 3, 0, 0, 6.283); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#1c1c22'; ctx.fillRect(x - 6, y + 3, 4, 8); ctx.fillRect(x + 2, y + 3, 4, 8);
+    ctx.fillStyle = flash ? '#fff' : '#232328'; ctx.beginPath(); ctx.roundRect(x - 9, y - 6, 18, 12, 3); ctx.fill();
+    ctx.fillStyle = flash ? '#fff' : '#c81e1e'; ctx.fillRect(x - 7, y - 8, 14, 3);
+    ctx.fillStyle = flash ? '#fff' : '#232328'; ctx.beginPath(); ctx.arc(x, y - 12, 7, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#3a3a42'; ctx.fillRect(x - 6, y - 14, 12, 4);
+    ctx.fillStyle = '#f0f0f0'; ctx.fillRect(x - 4, y - 13, 2, 2); ctx.fillRect(x + 2, y - 13, 2, 2);
+    const f = a.facing || 0; const sw = a.anim > 0 ? (0.15 - a.anim) * 8 - 0.6 : 0.8;
+    ctx.strokeStyle = '#b09060'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath();
+    ctx.moveTo(x + Math.cos(f + sw) * 6, y + Math.sin(f + sw) * 6); ctx.lineTo(x + Math.cos(f + sw) * 20, y + Math.sin(f + sw) * 20); ctx.stroke();
+    drawHpBar(a, x, y - 22, 18);
+  },
+};
+function drawAlly(a) {
+  ctx.strokeStyle = 'rgba(224,32,32,0.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(a.x, a.y + 12, 11, 0, 6.283); ctx.stroke();
+  if (a.expire && a.life < 4) ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(a.life * 6));
+  const own = ALLY_SPRITES[a.sprite];
+  if (own) own(a);
+  else { ENEMY_SPRITES[a.sprite](a); ctx.fillStyle = '#c81e1e'; ctx.fillRect(a.x - 6, a.y - 8, 12, 3); } // red scarf: they are with us now
+  ctx.globalAlpha = 1;
+}
+function drawHud() {
+  const p = G.player; const top = 8;
+  // XP bar
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, 6);
+  ctx.fillStyle = '#4a9cff'; ctx.fillRect(0, 0, W * Math.min(1, G.xp / G.xpNext), 6);
+  // HP bar
+  const bw = Math.min(220, W - 24);
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(12, top + 8, bw, 16);
+  ctx.fillStyle = p.hp > p.maxHp * 0.3 ? '#d02020' : '#ff6060'; ctx.fillRect(12, top + 8, bw * Math.max(0, p.hp / p.maxHp), 16);
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.strokeRect(12.5, top + 8.5, bw, 16);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText('HP ' + Math.ceil(p.hp) + ' / ' + p.maxHp, 16, top + 20);
+  // kills, level, time
+  ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText('☠ ' + G.kills, W - 12, top + 22);
+  ctx.textAlign = 'center';
+  const m = Math.floor(G.elapsed / 60), s = Math.floor(G.elapsed % 60);
+  ctx.fillText(m + ':' + (s < 10 ? '0' : '') + s, W / 2, top + 22);
+  ctx.font = (p.weapons.length > 5 ? '10px' : '12px') + ' system-ui, sans-serif'; ctx.fillStyle = '#ffd040';
+  const names = p.weapons.map(w => w.def.name.split(' ')[0] + ' ' + w.level);
+  const half = names.length > 6 ? Math.ceil(names.length / 2) : names.length;
+  ctx.fillText('LV ' + G.level + '  ·  ' + names.slice(0, half).join(' · '), W / 2, top + 40);
+  if (half < names.length) ctx.fillText(names.slice(half).join(' · '), W / 2, top + 53);
+  let hy = top + (half < names.length ? 66 : 53);
+  if (p.passives.length) { ctx.fillStyle = '#a0e0ff'; ctx.font = '10px system-ui, sans-serif'; ctx.fillText(p.passives.map(ps => ps.def.name.split(' ')[0] + ' ' + ps.level).join(' · '), W / 2, hy); hy += 13; }
+  if (G.allies.length) { ctx.fillStyle = '#ff8080'; ctx.textAlign = 'right'; ctx.font = '12px system-ui, sans-serif'; ctx.fillText('allies ' + G.allies.length, W - 12, top + 40); ctx.textAlign = 'center'; }
+  if (p.slowT > 0) { ctx.fillStyle = '#ff8080'; ctx.font = '12px system-ui, sans-serif'; ctx.fillText('SLOWED', W / 2, hy + 4); }
+  if (autoplay) { ctx.fillStyle = '#8f8'; ctx.textAlign = 'left'; ctx.fillText('AUTOPLAY', 12, top + 40); }
+  if (!G.alive) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, H / 2 - 60, W, 120);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 34px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('YOU FELL', W / 2, H / 2 - 8);
+    ctx.font = '16px system-ui, sans-serif'; ctx.fillStyle = '#ccc';
+    ctx.fillText(G.kills + ' fascists stopped · survived ' + m + ':' + (s < 10 ? '0' : '') + s + ' · tap or press R to restart', W / 2, H / 2 + 24);
+  }
+}
+function drawLevelUp() {
+  const lu = G.levelUp; const rects = cardRects();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffd040'; ctx.font = 'bold 24px system-ui, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('LEVEL ' + G.level + ' — choose', W / 2, rects[0].y - 22);
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i], o = lu.options[i]; const col = o.def.color || '#8f8';
+    ctx.fillStyle = '#1e2030'; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = col; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText((i + 1) + '  ' + o.sub, r.x + 12, r.y + 20);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 17px system-ui, sans-serif';
+    ctx.fillText(o.name, r.x + 12, r.y + 42);
+    ctx.fillStyle = '#bbb'; ctx.font = '12px system-ui, sans-serif';
+    wrapText(o.desc, r.x + 12, r.y + 62, r.w - 24, 15);
+  }
+}
+function wrapText(text, x, y, maxW, lh) {
+  const words = text.split(' '); let line = '';
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { ctx.fillText(line, x, y); y += lh; line = w; } else line = t;
+  }
+  if (line) ctx.fillText(line, x, y);
+}
+
+// ----------------------------------------------------------------------------
+// State contract
+// ----------------------------------------------------------------------------
+function publishState() {
+  const p = G.player;
+  window.__state = {
+    alive: G.alive, kills: G.kills, level: G.level, elapsed: G.elapsed,
+    weapons: p ? p.weapons.map(w => w.def.name) : [],
+    enemies: G.enemies.length,
+    player: { x: p ? p.x : 0, y: p ? p.y : 0 },
+    autoplay: autoplay,
+    ended: G.ended, fps: Math.round(G.fps),
+    weaponLevels: p ? p.weapons.map(w => w.level) : [],
+    levelUpOpen: !!G.levelUp, xp: G.xp, xpNext: G.xpNext,
+    enemyTypes: p ? G.enemies.reduce((m, e) => { m[e.def.id] = (m[e.def.id] || 0) + 1; return m; }, {}) : {},
+    zones: G.zones.length, enemyProjectiles: G.eprojectiles.length,
+    bystanders: G.bystanders.reduce((n, b) => n + (b.nip ? 0 : 1), 0),
+    nipsters: { hidden: G.nipHidden, revealed: G.nipRevealed },
+    allies: G.allies.length,
+    passives: p ? p.passives.map(ps => ps.def.name) : [],
+    passiveLevels: p ? p.passives.map(ps => ps.level) : [],
+    evolutions: G.evolutions.slice(),
+    chests: G.chests.length, chestsOpened: G.chestsOpened, elites: G.enemies.reduce((n, e) => n + (e.elite ? 1 : 0), 0), elitesSpawned: G.elitesSpawned,
+    evolutionsReady: p ? readyEvolutions().map(r => r.recipe.into) : [],
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Main loop: wall-clock accumulator, driven by rAF + interval fallback
+// ----------------------------------------------------------------------------
+let last = performance.now(), acc = 0; const MAX_CATCHUP = 1.0, MAX_STEPS = 60;
+const TURBO = Math.max(1, Math.min(20, parseInt(params.get('turbo') || '1', 10) || 1)); // test-only step multiplier
+function tick() {
+  const now = performance.now(); let dtMs = now - last; last = now;
+  if (dtMs < 0) dtMs = 0;
+  acc += Math.min(dtMs / 1000, MAX_CATCHUP) * TURBO;
+  let steps = 0;
+  while (acc >= STEP && steps < MAX_STEPS * TURBO) { update(STEP); acc -= STEP; steps++; }
+  if (steps >= MAX_STEPS * TURBO) acc = 0;
+  // fps estimate
+  G.fpsAcc += dtMs; G.fpsFrames++;
+  if (G.fpsAcc >= 500) { G.fps = G.fpsFrames * 1000 / G.fpsAcc; G.fpsAcc = 0; G.fpsFrames = 0; }
+  if (G.running) { draw(); publishState(); }
+}
+function raf() { tick(); requestAnimationFrame(raf); }
+requestAnimationFrame(raf);
+setInterval(() => { if (performance.now() - last > 40) tick(); }, 16);
+
+// restart handling
+function restart() { if (G.running && !G.alive) startRun(); }
+window.addEventListener('keydown', e => { if (e.code === 'KeyR') restart(); });
+canvas.addEventListener('touchstart', () => restart(), { passive: true });
+canvas.addEventListener('mousedown', () => restart());
+document.getElementById('startBtn').addEventListener('click', () => startRun());
+
+// boot
+G.player = makePlayer(); publishState();
+if (autoStart) startRun();
+
+// debug/harness API (not used by the game itself)
+window.AF_DEBUG = {
+  state: () => ({ running: G.running, alive: G.alive, elapsed: G.elapsed, kills: G.kills, level: G.level, hp: G.player.hp, px: G.player.x, py: G.player.y, facing: G.player.facing, fps: G.fps, enemies: G.enemies.length, weapons: G.player.weapons.map(w => w.def.id + ':' + w.level), gems: G.gems.length, projectiles: G.projectiles.length, zones: G.zones.length }),
+  get autoplay() { return autoplay; }, set autoplay(v) { autoplay = !!v; },
+  start: startRun, spawnNear: (n, id) => { for (let i = 0; i < n; i++) spawnEnemy(ENEMY_BY_ID[id || 'goon'], G.player.x + rand(-60, 60), G.player.y + rand(-60, 60)); },
+  spawnGroup: id => spawnGroup(ENEMY_BY_ID[id]),
+  spawnBystanders: n => { for (let i = 0; i < (n || 1); i++) spawnBystanderGroup(null, true); },
+  spawnNipster: () => spawnDisguised(ENEMY_BY_ID.nipster),
+  revealAll: () => { for (const b of G.bystanders.slice()) if (b.nip) revealNipster(b); },
+  allies: () => G.allies.map(a => ({ kind: a.kind, hp: a.hp, life: a.life })),
+  bystanders: () => ({ total: G.bystanders.length, hidden: G.bystanders.filter(b => b.nip).length }),
+  setHp: n => { G.player.hp = n; if (n <= 0) damagePlayer(1); },
+  giveXp: n => gainXp(n), choose: i => chooseUpgrade(i),
+  addWeapon: id => { const d = WEAPON_BY_ID[id]; if (d && !G.player.weapons.some(w => w.def === d)) G.player.weapons.push(makeWeapon(d)); },
+  addPassive: (id, lvl) => { const d = PASSIVE_BY_ID[id]; if (!d) return; let ps = G.player.passives.find(x => x.def === d); if (!ps) { ps = { def: d, level: 0 }; G.player.passives.push(ps); } ps.level = Math.min(d.maxLevel, lvl || ps.level + 1); computeMods(G.player); },
+  maxWeapon: id => { const w = G.player.weapons.find(w => w.def.id === id); if (w) w.level = w.def.maxLevel; },
+  spawnElite, dropChest: () => dropChest(G.player.x + 30, G.player.y), readyEvolutions: () => readyEvolutions().map(r => r.recipe.into),
+  mods: () => G.player.mods,
+  data: { WEAPONS, ENEMIES, WAVES, BYSTANDER_DEF, PASSIVES, EVOLVED_WEAPONS, EVOLUTIONS, ELITE_DEF },
+};
+</script>
+</body>
+</html>

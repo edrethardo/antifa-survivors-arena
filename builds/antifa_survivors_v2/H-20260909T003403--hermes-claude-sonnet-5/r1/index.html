@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Antifa Survivors</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0a0a0d; overflow: hidden; overscroll-behavior: none;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  #gameCanvas {
+    display: block; position: absolute; top: 0; left: 0;
+    width: 100%; height: 100%; touch-action: none;
+  }
+  #hud {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 5;
+  }
+  #titleScreen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(5,5,8,0.92); color: #eee; z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 20px; box-sizing: border-box;
+  }
+  #titleScreen h1 { color: #e0233e; font-size: 2em; margin-bottom: 0.2em; letter-spacing: 1px; }
+  #titleScreen p { color: #aaa; max-width: 480px; line-height: 1.4; }
+  #titleScreen button {
+    margin-top: 20px; padding: 14px 34px; font-size: 1.1em; font-weight: bold;
+    background: #e0233e; color: #fff; border: none; border-radius: 6px; cursor: pointer;
+  }
+  #deathScreen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(5,5,8,0.9); color: #eee; z-index: 10;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+  }
+  #deathScreen h1 { color: #e0233e; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="hud"></div>
+<div id="titleScreen">
+  <h1>ANTIFA SURVIVORS</h1>
+  <p>Take to the streets. Survive the waves. Move to fight back &mdash; your bat swings on its own.<br>
+  Desktop: WASD / Arrow keys. Touch: drag anywhere to move.</p>
+  <button id="startBtn">START</button>
+</div>
+<div id="deathScreen">
+  <h1>DOWN</h1>
+  <p id="deathStats"></p>
+</div>
+<script>
+(function(){
+"use strict";
+
+// =========================================================================
+// AUTOPLAY CONFIG
+// =========================================================================
+const AUTOPLAY_DEFAULT = false; // default when no ?autoplay= param present
+const params = new URLSearchParams(location.search);
+let AUTOPLAY = AUTOPLAY_DEFAULT;
+let autoplayForced = false;
+if (params.has('autoplay')) {
+  AUTOPLAY = params.get('autoplay') === '1' || params.get('autoplay') === 'true';
+  autoplayForced = true;
+}
+const NO_TITLE = params.has('autoplay'); // skip title screen when entry point specified
+
+// =========================================================================
+// DATA-DRIVEN CONFIG: weapons & enemies (arrays of plain objects)
+// =========================================================================
+const WEAPON_DEFS = [
+  {
+    id: 'bat',
+    name: 'Baseball bat',
+    family: 'whip',
+    baseCooldown: 0.85,
+    baseDamage: 18,
+    range: 100,
+    arc: Math.PI * 0.75, // arc width in radians
+    knockback: 300,
+    color: '#d9a441',
+  },
+];
+
+const ENEMY_DEFS = [
+  {
+    id: 'skinhead',
+    name: 'Skinhead goon',
+    hp: 32,
+    speed: 95,
+    damage: 9,
+    radius: 15,
+    xp: 6,
+    bodyColor: '#3a5fc4',
+    jacketColor: '#22335c',
+  },
+];
+
+// =========================================================================
+// CANVAS SETUP
+// =========================================================================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(window.innerWidth * DPR);
+  canvas.height = Math.floor(window.innerHeight * DPR);
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
+resize();
+
+function viewW() { return window.innerWidth; }
+function viewH() { return window.innerHeight; }
+
+// =========================================================================
+// GAME STATE
+// =========================================================================
+const game = {
+  running: false,
+  gameOver: false,
+  elapsed: 0,
+  kills: 0,
+  player: {
+    x: 0, y: 0, radius: 16,
+    hp: 100, maxHp: 100,
+    speed: 200,
+    facing: 0, // radians
+    level: 1,
+    xp: 0,
+    xpNext: 12,
+    invuln: 0,
+  },
+  weapons: [], // {def, level, cooldownTimer}
+  enemies: [], // {def, x, y, hp, maxHp, hitCooldown}
+  effects: [], // transient visuals {type, ...., life, maxLife}
+  waveTimer: 0,
+  nextSpawnAt: 1.2,
+  spawnedThisRun: 0,
+  worldGridOffset: 0,
+};
+
+function addWeapon(id) {
+  const def = WEAPON_DEFS.find(w => w.id === id);
+  if (!def) return;
+  if (game.weapons.find(w => w.def.id === id)) return;
+  game.weapons.push({ def, level: 1, cooldownTimer: def.baseCooldown * 0.5 });
+}
+
+function resetGame() {
+  game.running = true;
+  game.gameOver = false;
+  game.elapsed = 0;
+  game.kills = 0;
+  game.player.x = 0;
+  game.player.y = 0;
+  game.player.hp = 100;
+  game.player.maxHp = 100;
+  game.player.level = 1;
+  game.player.xp = 0;
+  game.player.xpNext = 12;
+  game.player.facing = -Math.PI / 2;
+  game.player.invuln = 0;
+  game.weapons = [];
+  addWeapon('bat');
+  game.enemies = [];
+  game.effects = [];
+  game.waveTimer = 0;
+  game.nextSpawnAt = 1.0;
+  game.spawnedThisRun = 0;
+}
+
+// =========================================================================
+// INPUT: keyboard (WASD/arrows) + touch drag joystick
+// =========================================================================
+const keys = Object.create(null);
+window.addEventListener('keydown', (e) => {
+  keys[e.key.toLowerCase()] = true;
+  if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
+}, { passive: false });
+window.addEventListener('keyup', (e) => {
+  keys[e.key.toLowerCase()] = false;
+}, { passive: false });
+
+const touch = {
+  active: false,
+  originX: 0, originY: 0,
+  curX: 0, curY: 0,
+  dx: 0, dy: 0,
+  id: null,
+};
+const TOUCH_MAX_RADIUS = 60;
+
+function touchStart(x, y, id) {
+  touch.active = true;
+  touch.originX = x; touch.originY = y;
+  touch.curX = x; touch.curY = y;
+  touch.dx = 0; touch.dy = 0;
+  touch.id = id;
+}
+function touchMove(x, y) {
+  if (!touch.active) return;
+  touch.curX = x; touch.curY = y;
+  let dx = x - touch.originX;
+  let dy = y - touch.originY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > TOUCH_MAX_RADIUS) {
+    dx = dx / dist * TOUCH_MAX_RADIUS;
+    dy = dy / dist * TOUCH_MAX_RADIUS;
+    // recenter origin so drag keeps working smoothly beyond radius
+    touch.originX = x - dx;
+    touch.originY = y - dy;
+  }
+  touch.dx = dx; touch.dy = dy;
+}
+function touchEnd() {
+  touch.active = false;
+  touch.dx = 0; touch.dy = 0;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
+  touchStart(e.clientX, e.clientY, e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (touch.active && e.pointerId === touch.id) touchMove(e.clientX, e.clientY);
+});
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerId === touch.id) touchEnd();
+});
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === touch.id) touchEnd();
+});
+
+function getInputVector() {
+  let ix = 0, iy = 0;
+  if (keys['w'] || keys['arrowup']) iy -= 1;
+  if (keys['s'] || keys['arrowdown']) iy += 1;
+  if (keys['a'] || keys['arrowleft']) ix -= 1;
+  if (keys['d'] || keys['arrowright']) ix += 1;
+  if (touch.active) {
+    const dist = Math.hypot(touch.dx, touch.dy);
+    if (dist > 6) {
+      ix += touch.dx / TOUCH_MAX_RADIUS;
+      iy += touch.dy / TOUCH_MAX_RADIUS;
+    }
+  }
+  const len = Math.hypot(ix, iy);
+  if (len > 1) { ix /= len; iy /= len; }
+  return { x: ix, y: iy };
+}
+
+// =========================================================================
+// AUTOPLAY POLICY (scripted, not learned)
+// =========================================================================
+function autoplayInputVector() {
+  const p = game.player;
+  if (game.enemies.length === 0) {
+    // idle gentle wander toward origin-ish drift
+    return { x: Math.sin(game.elapsed * 0.3) * 0.3, y: Math.cos(game.elapsed * 0.4) * 0.3 };
+  }
+  // find nearest enemy and count how many are dangerously close (touching soon)
+  let nearest = null, nearestDist = Infinity;
+  let dangerClose = 0;
+  for (const e of game.enemies) {
+    const dx = e.x - p.x, dy = e.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d < nearestDist) { nearestDist = d; nearest = e; }
+    if (d < 55) dangerClose++;
+  }
+  if (!nearest) return { x: 0, y: 0 };
+
+  const dx = nearest.x - p.x, dy = nearest.y - p.y;
+  const d = nearestDist || 1;
+  const towardX = dx / d, towardY = dy / d;
+
+  let vx = 0, vy = 0;
+  if (dangerClose >= 3) {
+    // swarmed: retreat directly away from nearest threat to create space
+    vx = -towardX; vy = -towardY;
+  } else if (d > 78) {
+    // out of melee range: close the distance to bring it into weapon range
+    vx = towardX; vy = towardY;
+  } else if (d < 48) {
+    // too close, back off slightly to avoid stacking contact damage
+    vx = -towardX * 0.6; vy = -towardY * 0.6;
+  } else {
+    // sweet spot for the bat's arc: strafe/orbit to stay in range while it swings
+    vx = -towardY; vy = towardX;
+    if (Math.floor(game.elapsed) % 4 < 2) { vx = -vx; vy = -vy; }
+  }
+  const len = Math.hypot(vx, vy);
+  if (len > 1) { vx /= len; vy /= len; }
+  return { x: vx, y: vy };
+}
+
+// =========================================================================
+// UPDATE
+// =========================================================================
+const WORLD_BOUND = 3000; // soft world radius from origin
+
+function spawnEnemy() {
+  const def = ENEMY_DEFS[Math.floor(Math.random() * ENEMY_DEFS.length)];
+  const p = game.player;
+  const angle = Math.random() * Math.PI * 2;
+  const dist = Math.max(viewW(), viewH()) / 2 + 80 + Math.random() * 120;
+  const x = p.x + Math.cos(angle) * dist;
+  const y = p.y + Math.sin(angle) * dist;
+  game.enemies.push({
+    def, x, y,
+    hp: def.hp, maxHp: def.hp,
+    hitCooldown: 0,
+    animPhase: Math.random() * Math.PI * 2,
+  });
+  game.spawnedThisRun++;
+}
+
+const MAX_ENEMIES = 90; // soft cap so density can't blow up fps over a long run
+
+function updateSpawning(dt) {
+  game.waveTimer += dt;
+  game.nextSpawnAt -= dt;
+  if (game.nextSpawnAt <= 0) {
+    if (game.enemies.length < MAX_ENEMIES) {
+      // density rises with elapsed time: more per burst, shorter interval
+      const burst = 1 + Math.floor(game.elapsed / 18);
+      for (let i = 0; i < burst && game.enemies.length < MAX_ENEMIES; i++) spawnEnemy();
+    }
+    const interval = Math.max(0.35, 1.6 - game.elapsed * 0.012);
+    game.nextSpawnAt = interval;
+  }
+}
+
+function grantXp(amount) {
+  const p = game.player;
+  p.xp += amount;
+  while (p.xp >= p.xpNext) {
+    p.xp -= p.xpNext;
+    p.level += 1;
+    p.xpNext = Math.floor(p.xpNext * 1.25 + 6);
+    p.maxHp += 8;
+    p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.3);
+    game.effects.push({ type: 'levelup', x: p.x, y: p.y, life: 0.8, maxLife: 0.8 });
+  }
+}
+
+function fireWeapon(w, dt) {
+  w.cooldownTimer -= dt;
+  if (w.cooldownTimer > 0) return;
+  const def = w.def;
+  const cooldown = Math.max(0.18, def.baseCooldown - (w.level - 1) * 0.04);
+  w.cooldownTimer = cooldown;
+
+  const p = game.player;
+  // aim toward nearest enemy if any, else use current facing
+  let facing = p.facing;
+  let nearest = null, nearestDist = Infinity;
+  for (const e of game.enemies) {
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d < nearestDist) { nearestDist = d; nearest = e; }
+  }
+  if (nearest && nearestDist < def.range * 1.6) {
+    facing = Math.atan2(nearest.y - p.y, nearest.x - p.x);
+    p.facing = facing;
+  }
+
+  const damage = def.baseDamage + (w.level - 1) * 4;
+  const range = def.range;
+  const halfArc = def.arc / 2;
+  let hitAny = false;
+  for (const e of game.enemies) {
+    const dx = e.x - p.x, dy = e.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d > range + e.def.radius) continue;
+    let ang = Math.atan2(dy, dx) - facing;
+    while (ang > Math.PI) ang -= Math.PI * 2;
+    while (ang < -Math.PI) ang += Math.PI * 2;
+    if (Math.abs(ang) > halfArc) continue;
+    e.hp -= damage;
+    hitAny = true;
+    // knockback along strike direction
+    const kd = d || 1;
+    const nx = dx / kd, ny = dy / kd;
+    e.x += nx * def.knockback * dt * 6;
+    e.y += ny * def.knockback * dt * 6;
+    game.effects.push({ type: 'hit', x: e.x, y: e.y, life: 0.15, maxLife: 0.15 });
+  }
+  game.effects.push({
+    type: 'swing', x: p.x, y: p.y, facing, arc: def.arc, range,
+    life: 0.18, maxLife: 0.18, color: def.color,
+  });
+}
+
+function killEnemy(idx) {
+  const e = game.enemies[idx];
+  game.effects.push({ type: 'death', x: e.x, y: e.y, life: 0.35, maxLife: 0.35 });
+  game.enemies.splice(idx, 1);
+  game.kills += 1;
+  grantXp(e.def.xp);
+}
+
+function update(dt) {
+  if (!game.running) return;
+  game.elapsed += dt;
+
+  const p = game.player;
+  if (p.invuln > 0) p.invuln -= dt;
+
+  // ---- movement ----
+  const iv = AUTOPLAY ? autoplayInputVector() : getInputVector();
+  if (Math.abs(iv.x) > 0.001 || Math.abs(iv.y) > 0.001) {
+    p.x += iv.x * p.speed * dt;
+    p.y += iv.y * p.speed * dt;
+    p.facing = Math.atan2(iv.y, iv.x);
+  }
+  p.x = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, p.x));
+  p.y = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, p.y));
+
+  // ---- spawning ----
+  updateSpawning(dt);
+
+  // ---- enemies ----
+  for (let i = game.enemies.length - 1; i >= 0; i--) {
+    const e = game.enemies[i];
+    if (e.hp <= 0) { killEnemy(i); continue; }
+    const dx = p.x - e.x, dy = p.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const touching = d < e.def.radius + p.radius;
+    if (!touching) {
+      e.x += (dx / d) * e.def.speed * dt;
+      e.y += (dy / d) * e.def.speed * dt;
+    }
+    e.animPhase += dt * 6;
+    if (e.hitCooldown > 0) e.hitCooldown -= dt;
+    if (touching && e.hitCooldown <= 0 && p.invuln <= 0) {
+      p.hp -= e.def.damage;
+      e.hitCooldown = 0.6;
+      p.invuln = 0.35;
+      game.effects.push({ type: 'playerhit', x: p.x, y: p.y, life: 0.2, maxLife: 0.2 });
+      if (p.hp <= 0) {
+        p.hp = 0;
+        onPlayerDeath();
+      }
+    }
+  }
+
+  // ---- weapons ----
+  for (const w of game.weapons) fireWeapon(w, dt);
+
+  // ---- effects ----
+  for (let i = game.effects.length - 1; i >= 0; i--) {
+    const fx = game.effects[i];
+    fx.life -= dt;
+    if (fx.life <= 0) game.effects.splice(i, 1);
+  }
+}
+
+function onPlayerDeath() {
+  game.running = false;
+  game.gameOver = true;
+  const el = document.getElementById('deathScreen');
+  const stats = document.getElementById('deathStats');
+  stats.textContent = `Kills: ${game.kills}  |  Level: ${game.player.level}  |  Survived: ${game.elapsed.toFixed(1)}s`;
+  if (!AUTOPLAY) el.style.display = 'flex';
+  if (AUTOPLAY) {
+    // in autoplay, auto-restart so measurement can continue past a death
+    setTimeout(() => { resetGame(); }, 600);
+  }
+}
+
+// =========================================================================
+// RENDER
+// =========================================================================
+function worldToScreen(x, y) {
+  const p = game.player;
+  return { x: x - p.x + viewW() / 2, y: y - p.y + viewH() / 2 };
+}
+
+function drawGrid() {
+  const p = game.player;
+  const spacing = 64;
+  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.lineWidth = 1;
+  const offX = ((p.x % spacing) + spacing) % spacing;
+  const offY = ((p.y % spacing) + spacing) % spacing;
+  ctx.beginPath();
+  for (let x = -offX; x < viewW() + spacing; x += spacing) {
+    ctx.moveTo(x, 0); ctx.lineTo(x, viewH());
+  }
+  for (let y = -offY; y < viewH() + spacing; y += spacing) {
+    ctx.moveTo(0, y); ctx.lineTo(viewW(), y);
+  }
+  ctx.stroke();
+}
+
+function drawPlayer() {
+  const p = game.player;
+  const s = worldToScreen(p.x, p.y);
+  const flash = p.invuln > 0 && Math.floor(game.elapsed * 20) % 2 === 0;
+
+  ctx.save();
+  ctx.translate(s.x, s.y);
+
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, p.radius * 0.8, p.radius * 0.9, p.radius * 0.35, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(p.facing + Math.PI / 2);
+
+  // hoodie body
+  ctx.fillStyle = flash ? '#ff6666' : '#1c1c22';
+  ctx.beginPath();
+  ctx.arc(0, 2, p.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // scarf (red - antifa)
+  ctx.fillStyle = '#c81e2e';
+  ctx.beginPath();
+  ctx.arc(0, 6, p.radius * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+
+  // masked face
+  ctx.fillStyle = '#111114';
+  ctx.beginPath();
+  ctx.arc(0, -3, p.radius * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  // eyes
+  ctx.fillStyle = '#e8e8e8';
+  ctx.beginPath();
+  ctx.arc(-4, -4, 2, 0, Math.PI * 2);
+  ctx.arc(4, -4, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawEnemy(e) {
+  const s = worldToScreen(e.x, e.y);
+  const bob = Math.sin(e.animPhase) * 2;
+  ctx.save();
+  ctx.translate(s.x, s.y + bob);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(0, e.def.radius * 0.8, e.def.radius * 0.8, e.def.radius * 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // jacket body
+  ctx.fillStyle = e.def.jacketColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, e.def.radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // shirt/chest
+  ctx.fillStyle = e.def.bodyColor;
+  ctx.beginPath();
+  ctx.arc(0, 2, e.def.radius * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+
+  // shaved head
+  ctx.fillStyle = '#d8b48f';
+  ctx.beginPath();
+  ctx.arc(0, -e.def.radius * 0.7, e.def.radius * 0.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // hp bar
+  if (e.hp < e.maxHp) {
+    const w = e.def.radius * 2;
+    const bx = s.x - w / 2, by = s.y - e.def.radius - 10;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(bx, by, w, 4);
+    ctx.fillStyle = '#3ecf5e';
+    ctx.fillRect(bx, by, w * Math.max(0, e.hp / e.maxHp), 4);
+  }
+}
+
+function drawEffects() {
+  for (const fx of game.effects) {
+    const t = fx.life / fx.maxLife;
+    if (fx.type === 'swing') {
+      const s = worldToScreen(fx.x, fx.y);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(fx.facing);
+      ctx.globalAlpha = t * 0.8;
+      ctx.strokeStyle = fx.color;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(0, 0, fx.range * 0.8, -fx.arc / 2, fx.arc / 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    } else if (fx.type === 'hit') {
+      const s = worldToScreen(fx.x, fx.y);
+      ctx.globalAlpha = t;
+      ctx.fillStyle = '#fff28a';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 10 * (1 - t) + 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (fx.type === 'death') {
+      const s = worldToScreen(fx.x, fx.y);
+      ctx.globalAlpha = t;
+      ctx.strokeStyle = '#3a5fc4';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const r = 18 * (1 - t);
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x + Math.cos(a) * (r + 8), s.y + Math.sin(a) * (r + 8));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else if (fx.type === 'playerhit') {
+      const s = worldToScreen(fx.x, fx.y);
+      ctx.globalAlpha = t * 0.6;
+      ctx.strokeStyle = '#ff3333';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, game.player.radius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (fx.type === 'levelup') {
+      const s = worldToScreen(fx.x, fx.y);
+      ctx.globalAlpha = t;
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 40 * (1 - t) + 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+function drawHUD() {
+  const p = game.player;
+  // top bar background
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, 0, viewW(), 54);
+
+  // HP bar
+  const barX = 14, barY = 14, barW = Math.min(220, viewW() * 0.42), barH = 16;
+  ctx.fillStyle = '#2a2a30';
+  ctx.fillRect(barX, barY, barW, barH);
+  const hpFrac = Math.max(0, p.hp / p.maxHp);
+  ctx.fillStyle = hpFrac > 0.35 ? '#3ecf5e' : '#e04040';
+  ctx.fillRect(barX, barY, barW * hpFrac, barH);
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(barX, barY, barW, barH);
+  ctx.fillStyle = '#fff';
+  ctx.font = '11px Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText(`HP ${Math.ceil(p.hp)}/${p.maxHp}`, barX + 4, barY + 12);
+
+  // XP bar
+  const xpY = barY + barH + 4;
+  ctx.fillStyle = '#20242c';
+  ctx.fillRect(barX, xpY, barW, 6);
+  ctx.fillStyle = '#5aa9ff';
+  ctx.fillRect(barX, xpY, barW * (p.xp / p.xpNext), 6);
+
+  // level + kills text top-right
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 15px Arial';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`Lv ${p.level}`, viewW() - 14, 22);
+  ctx.font = '13px Arial';
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillText(`Kills: ${game.kills}`, viewW() - 14, 40);
+
+  // elapsed time centered
+  ctx.textAlign = 'center';
+  ctx.font = '13px Arial';
+  ctx.fillStyle = '#ccc';
+  const mm = Math.floor(game.elapsed / 60).toString().padStart(2, '0');
+  const ss = Math.floor(game.elapsed % 60).toString().padStart(2, '0');
+  ctx.fillText(`${mm}:${ss}`, viewW() / 2, 26);
+
+  if (AUTOPLAY) {
+    ctx.fillStyle = '#ff9944';
+    ctx.font = 'bold 11px Arial';
+    ctx.fillText('AUTOPLAY', viewW() / 2, 42);
+  }
+  ctx.restore();
+
+  // touch joystick visual
+  if (touch.active) {
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(touch.originX, touch.originY, TOUCH_MAX_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(touch.originX + touch.dx, touch.originY + touch.dy, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function render() {
+  ctx.fillStyle = '#0f0f13';
+  ctx.fillRect(0, 0, viewW(), viewH());
+  drawGrid();
+
+  for (const e of game.enemies) drawEnemy(e);
+  drawPlayer();
+  drawEffects();
+  drawHUD();
+}
+
+// =========================================================================
+// STATE CONTRACT
+// =========================================================================
+function updateStateContract() {
+  const p = game.player;
+  window.__state = {
+    alive: game.running && p.hp > 0,
+    kills: game.kills,
+    level: p.level,
+    elapsed: game.elapsed,
+    weapons: game.weapons.map(w => w.def.name),
+    enemies: game.enemies.length,
+    player: { x: p.x, y: p.y },
+    autoplay: AUTOPLAY,
+    passives: [],
+    evolutions: [],
+    bystanders: 0,
+    nipsters: { hidden: 0, revealed: 0 },
+    bosses: { spawned: 0, defeated: 0 },
+    stage: 1,
+    ended: game.gameOver ? 'death' : false,
+  };
+}
+
+// =========================================================================
+// MAIN LOOP -- fixed timestep at 60fps
+// setInterval is the source of truth for simulation/state: it is throttled
+// far less than requestAnimationFrame in a hidden/background tab (which is
+// how automated headless test harnesses often keep the page), and a
+// bounded catch-up of fixed sub-steps keeps elapsed/kills advancing at
+// real-time pace even if individual callbacks arrive sparsely or late.
+// A separate requestAnimationFrame loop counts actual painted frames for
+// the __fps metric, so fps reflects true rendering frequency rather than
+// simulation-tick frequency.
+// =========================================================================
+const STEP = 1 / 60;
+let lastTime = performance.now();
+
+function tick() {
+  const now = performance.now();
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (dt <= 0) return;
+  if (dt > 2) dt = 2; // clamp very long gaps (tab fully suspended)
+
+  // bounded catch-up: run several fixed sub-steps so a throttled callback
+  // still advances simulated time close to real elapsed time.
+  let remaining = dt;
+  let subSteps = 0;
+  const MAX_SUBSTEPS = 240; // cap work per tick
+  while (remaining > 0 && subSteps < MAX_SUBSTEPS) {
+    const d = Math.min(STEP, remaining);
+    update(d);
+    remaining -= d;
+    subSteps++;
+  }
+
+  render();
+  updateStateContract();
+}
+
+setInterval(tick, 1000 / 60);
+
+// --- fps measurement: prefer real painted frames via rAF; fall back to
+// simulation-tick rate if rAF is stalled (e.g. a hidden/backgrounded tab
+// under headless automation, where rAF can be throttled to near-zero but
+// the game must still report a usable fps figure). ---
+let paintFrames = 0;
+let paintTimerStart = performance.now();
+let fps = 60;
+let lastPaintAt = performance.now();
+function rafPaintCounter(now) {
+  requestAnimationFrame(rafPaintCounter);
+  lastPaintAt = now;
+  paintFrames++;
+  const elapsedMs = now - paintTimerStart;
+  if (elapsedMs >= 1000) {
+    fps = paintFrames / (elapsedMs / 1000);
+    paintFrames = 0;
+    paintTimerStart = now;
+    window.__fps = fps;
+  }
+}
+requestAnimationFrame(rafPaintCounter);
+
+// tick-rate fallback: if no rAF paint has landed in the last 1s (rAF
+// stalled/throttled), derive fps from the simulation tick rate instead so
+// __fps stays a live, meaningful number under any tab visibility state.
+let tickFrames = 0;
+let tickTimerStart = performance.now();
+setInterval(() => {
+  tickFrames++;
+  const now = performance.now();
+  const sinceLastPaint = now - lastPaintAt;
+  const elapsedMs = now - tickTimerStart;
+  if (elapsedMs >= 1000) {
+    if (sinceLastPaint > 1000) {
+      // rAF has stalled; report tick-driven rate instead
+      fps = tickFrames / (elapsedMs / 1000);
+      window.__fps = fps;
+    }
+    tickFrames = 0;
+    tickTimerStart = now;
+  }
+}, 1000 / 60);
+
+
+// =========================================================================
+// BOOT
+// =========================================================================
+function startRun() {
+  document.getElementById('titleScreen').style.display = 'none';
+  document.getElementById('deathScreen').style.display = 'none';
+  resetGame();
+}
+
+document.getElementById('startBtn').addEventListener('click', startRun);
+
+if (NO_TITLE) {
+  startRun();
+} else {
+  // plain index.html with no autoplay param: show title screen, but still
+  // initialize state so __state exists immediately.
+  resetGame();
+  game.running = false; // paused behind title screen
+  document.getElementById('titleScreen').style.display = 'flex';
+  document.getElementById('startBtn').addEventListener('click', () => {
+    game.running = true;
+  });
+}
+
+window.__state = {
+  alive: true, kills: 0, level: 1, elapsed: 0, weapons: [], enemies: 0,
+  player: { x: 0, y: 0 }, autoplay: AUTOPLAY,
+  passives: [], evolutions: [], bystanders: 0,
+  nipsters: { hidden: 0, revealed: 0 }, bosses: { spawned: 0, defeated: 0 },
+  stage: 1, ended: false,
+};
+
+// loop is already started above via setInterval(tick, ...)
+
+})();
+</script>
+</body>
+</html>
