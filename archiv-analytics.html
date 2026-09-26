@@ -195,90 +195,187 @@ sie messen Parallellast und Serverw&auml;rme mit.</p>
 <div class="tabs"><a class="tab" href="index.html">BUILDS</a><a class="tab" href="bericht.html">BERICHT</a><a class="tab" href="analytics.html">TRACES &amp; ANALYTICS</a><a class="tab" href="archiv.html">&Auml;LTERE L&Auml;UFE</a></div><div class="tabs sub"><a class="tab" href="archiv.html">ARCHIV BUILDS</a><a class="tab on" href="archiv-analytics.html">ANALYTICS &Auml;LTERE L&Auml;UFE</a></div>
 </div></header>
 <div class="wrap">
-<section><h2>Zeitstrahl</h2><svg viewBox="0 0 900 258" class="gantt">
+<section><h2>Durchsatz</h2><table class="tp"><tr><th>Zeile</th><th>R</th><th>tok/s</th><th>TTFT s</th><th>Prompt max</th><th>Cache</th><th>Reasoning</th><th>Tool-Anteil</th><th>Aufrufe</th><th>gleichzeitig</th></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>3</td><td>38.2</td><td>0.09</td><td>55587</td><td>0%</td><td>68%</td><td>18%</td><td>7</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>1</td><td>21.4</td><td>0.07</td><td>31335</td><td>0%</td><td>73%</td><td>9%</td><td>16</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>2</td><td>12.2</td><td>0.10</td><td>53201</td><td>0%</td><td>82%</td><td>16%</td><td>25</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>3</td><td>11.1</td><td>0.21</td><td>96981</td><td>0%</td><td>87%</td><td>16%</td><td>102</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>4</td><td>22.7</td><td>0.10</td><td>48829</td><td>0%</td><td>86%</td><td>0%</td><td>11</td><td>3</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>5</td><td>9.0</td><td>0.25</td><td>113786</td><td>0%</td><td>83%</td><td>20%</td><td>82</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>6</td><td>4.3</td><td>0.64</td><td>190413</td><td>0%</td><td>84%</td><td>26%</td><td>146</td><td>2</td></tr>
+<tr><td>v3-hermes-qwen-ninfer</td><td>7</td><td>4.7</td><td>0.86</td><td>101657</td><td>0%</td><td>86%</td><td>16%</td><td>85</td><td>2</td></tr>
+</table><p class=note>gelb: ≥ 4 gleichzeitig offene Streams beim Aufruf — tok/s und TTFT stehen dann unter Last.</p></section>
+<section><h2>Zeitstrahl</h2><svg viewBox="0 0 900 294" class="gantt">
 <text x="2" y="22" font-size="10">E-20260908T203536</text>
-<rect x="150.0" y="10" width="8.4" height="14" fill="#e0202f" opacity=".8"><title>E-20260908T203536 R1</title></rect>
+<rect x="150.0" y="10" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>E-20260908T203536 R1</title></rect>
 <text x="2" y="40" font-size="10">cc-fable-5-1</text>
-<rect x="796.9" y="28" width="12.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R1</title></rect>
-<rect x="811.1" y="28" width="7.3" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R2</title></rect>
-<rect x="820.6" y="28" width="12.8" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R3</title></rect>
-<rect x="835.7" y="28" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R4</title></rect>
-<rect x="845.1" y="28" width="14.3" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R5</title></rect>
-<rect x="861.6" y="28" width="12.5" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R6</title></rect>
-<rect x="876.3" y="28" width="13.7" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R7</title></rect>
+<rect x="222.9" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R1</title></rect>
+<rect x="224.6" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R2</title></rect>
+<rect x="225.6" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R3</title></rect>
+<rect x="227.3" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R4</title></rect>
+<rect x="228.4" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R5</title></rect>
+<rect x="230.2" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R6</title></rect>
+<rect x="231.9" y="28" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-fable-5-1 R7</title></rect>
 <text x="2" y="58" font-size="10">cc-opus-5</text>
-<rect x="308.1" y="46" width="18.1" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R1</title></rect>
-<rect x="328.3" y="46" width="6.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R2</title></rect>
-<rect x="341.6" y="46" width="4.9" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R3</title></rect>
-<rect x="350.5" y="46" width="6.9" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R4</title></rect>
-<rect x="359.6" y="46" width="10.2" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R5</title></rect>
-<rect x="372.0" y="46" width="17.7" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R6</title></rect>
-<rect x="391.9" y="46" width="14.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R7</title></rect>
+<rect x="167.8" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R1</title></rect>
+<rect x="170.1" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R2</title></rect>
+<rect x="171.6" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R3</title></rect>
+<rect x="172.6" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R4</title></rect>
+<rect x="173.6" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R5</title></rect>
+<rect x="175.0" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R6</title></rect>
+<rect x="177.3" y="46" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-opus-5 R7</title></rect>
 <text x="2" y="76" font-size="10">cc-sonnet-5</text>
-<rect x="308.1" y="64" width="5.2" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R1</title></rect>
-<rect x="316.7" y="64" width="3.4" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R2</title></rect>
-<rect x="323.4" y="64" width="41.3" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R3</title></rect>
-<rect x="368.9" y="64" width="11.6" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R4</title></rect>
-<rect x="382.7" y="64" width="31.7" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R5</title></rect>
-<rect x="416.7" y="64" width="3.7" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R6</title></rect>
-<rect x="422.6" y="64" width="3.9" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R7</title></rect>
+<rect x="167.8" y="64" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R1</title></rect>
+<rect x="168.8" y="64" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R2</title></rect>
+<rect x="169.6" y="64" width="4.7" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R3</title></rect>
+<rect x="174.7" y="64" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R4</title></rect>
+<rect x="176.2" y="64" width="3.6" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R5</title></rect>
+<rect x="180.1" y="64" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R6</title></rect>
+<rect x="180.7" y="64" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>cc-sonnet-5 R7</title></rect>
 <text x="2" y="94" font-size="10">hermes-claude-fable-5-1</text>
-<rect x="272.1" y="82" width="4.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R1</title></rect>
-<rect x="279.2" y="82" width="9.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R2</title></rect>
-<rect x="295.7" y="82" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R3</title></rect>
-<rect x="305.1" y="82" width="6.5" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R4</title></rect>
-<rect x="314.5" y="82" width="8.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R5</title></rect>
-<rect x="325.6" y="82" width="9.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R6</title></rect>
-<rect x="343.8" y="82" width="7.6" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R7</title></rect>
+<rect x="163.8" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R1</title></rect>
+<rect x="164.6" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R2</title></rect>
+<rect x="166.4" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R3</title></rect>
+<rect x="167.5" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R4</title></rect>
+<rect x="168.6" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R5</title></rect>
+<rect x="169.8" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R6</title></rect>
+<rect x="171.9" y="82" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-fable-5-1 R7</title></rect>
 <text x="2" y="112" font-size="10">hermes-claude-haiku-4-5</text>
-<rect x="272.1" y="100" width="5.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R1</title></rect>
-<rect x="281.4" y="100" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R2</title></rect>
-<rect x="293.5" y="100" width="7.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R3</title></rect>
-<rect x="302.9" y="100" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R4</title></rect>
-<rect x="312.3" y="100" width="14.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R5</title></rect>
-<rect x="330.5" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R6</title></rect>
-<rect x="339.4" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R7</title></rect>
+<rect x="163.8" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R1</title></rect>
+<rect x="164.8" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R2</title></rect>
+<rect x="166.2" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R3</title></rect>
+<rect x="167.2" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R4</title></rect>
+<rect x="168.3" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R5</title></rect>
+<rect x="170.4" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R6</title></rect>
+<rect x="171.4" y="100" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-haiku-4-5 R7</title></rect>
 <text x="2" y="130" font-size="10">hermes-claude-opus-5</text>
-<rect x="272.1" y="118" width="14.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R1</title></rect>
-<rect x="289.1" y="118" width="5.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R2</title></rect>
-<rect x="298.0" y="118" width="7.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R3</title></rect>
-<rect x="309.5" y="118" width="8.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R4</title></rect>
-<rect x="321.2" y="118" width="6.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R5</title></rect>
-<rect x="332.8" y="118" width="7.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R6</title></rect>
-<rect x="346.0" y="118" width="26.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R7</title></rect>
+<rect x="163.8" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R1</title></rect>
+<rect x="165.7" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R2</title></rect>
+<rect x="166.7" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R3</title></rect>
+<rect x="168.0" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R4</title></rect>
+<rect x="169.3" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R5</title></rect>
+<rect x="170.6" y="118" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R6</title></rect>
+<rect x="172.1" y="118" width="3.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-opus-5 R7</title></rect>
 <text x="2" y="148" font-size="10">hermes-claude-sonnet-5</text>
-<rect x="272.1" y="136" width="7.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R1</title></rect>
-<rect x="283.6" y="136" width="3.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R2</title></rect>
-<rect x="291.3" y="136" width="12.8" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R3</title></rect>
-<rect x="307.3" y="136" width="7.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R4</title></rect>
-<rect x="319.0" y="136" width="9.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R5</title></rect>
-<rect x="337.2" y="136" width="7.5" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R6</title></rect>
-<rect x="348.3" y="136" width="16.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R7</title></rect>
+<rect x="163.8" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R1</title></rect>
+<rect x="165.1" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R2</title></rect>
+<rect x="165.9" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R3</title></rect>
+<rect x="167.7" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R4</title></rect>
+<rect x="169.1" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R5</title></rect>
+<rect x="171.1" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R6</title></rect>
+<rect x="172.4" y="136" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-claude-sonnet-5 R7</title></rect>
 <text x="2" y="166" font-size="10">hermes-qwen</text>
-<rect x="308.1" y="154" width="19.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
-<rect x="335.0" y="154" width="47.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
-<rect x="385.1" y="154" width="11.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R3</title></rect>
-<rect x="398.4" y="154" width="26.1" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R4</title></rect>
-<rect x="426.7" y="154" width="13.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R5</title></rect>
-<rect x="442.0" y="154" width="8.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R6</title></rect>
-<rect x="452.2" y="154" width="3.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R7</title></rect>
-<rect x="193.5" y="154" width="16.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
-<rect x="211.7" y="154" width="40.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
+<rect x="167.8" y="154" width="2.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
+<rect x="170.9" y="154" width="5.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
+<rect x="176.5" y="154" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R3</title></rect>
+<rect x="178.0" y="154" width="2.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R4</title></rect>
+<rect x="181.2" y="154" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R5</title></rect>
+<rect x="182.9" y="154" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R6</title></rect>
+<rect x="184.1" y="154" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R7</title></rect>
+<rect x="154.9" y="154" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R1</title></rect>
+<rect x="157.0" y="154" width="4.6" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen R2</title></rect>
 <text x="2" y="184" font-size="10">hermes-qwen-prune-low</text>
-<rect x="763.6" y="172" width="24.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R1</title></rect>
-<rect x="790.1" y="172" width="45.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R2</title></rect>
+<rect x="219.2" y="172" width="2.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R1</title></rect>
+<rect x="222.2" y="172" width="5.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune-low R2</title></rect>
 <text x="2" y="202" font-size="10">hermes-qwen-prune28k</text>
-<rect x="526.8" y="190" width="15.7" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R1</title></rect>
-<rect x="544.8" y="190" width="14.9" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R2</title></rect>
-<rect x="561.9" y="190" width="83.2" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R3</title></rect>
-<rect x="647.4" y="190" width="4.3" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R4</title></rect>
-<rect x="653.9" y="190" width="22.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R5</title></rect>
-<rect x="678.5" y="190" width="6.6" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R6</title></rect>
-<polyline fill="none" stroke="#3a6fd8" stroke-width="1.5" points="150.0,244.0 158.4,248.0 193.5,244.0 209.5,248.0 211.7,244.0 252.5,248.0 272.1,244.0 272.1,240.0 272.1,236.0 272.1,232.0 277.0,236.0 277.1,240.0 279.2,236.0 279.4,240.0 281.4,236.0 283.6,232.0 286.9,236.0 287.0,240.0 287.4,244.0 288.6,248.0 289.1,244.0 291.3,240.0 293.5,236.0 295.1,240.0 295.7,236.0 298.0,232.0 300.7,236.0 301.6,240.0 302.9,236.0 304.1,240.0 305.1,236.0 305.8,240.0 307.3,236.0 308.1,232.0 308.1,228.0 308.1,224.0 309.5,220.0 310.1,224.0 311.5,228.0 312.3,224.0 313.2,228.0 314.4,232.0 314.5,228.0 316.7,224.0 317.9,228.0 319.0,224.0 320.2,228.0 321.2,224.0 323.4,220.0 323.4,224.0 325.6,220.0 326.1,224.0 327.2,228.0 327.9,232.0 327.9,236.0 328.2,240.0 328.3,236.0 330.5,232.0 332.4,236.0 332.8,232.0 334.4,236.0 335.0,232.0 335.3,236.0 337.2,232.0 339.4,228.0 340.7,232.0 341.4,236.0 341.6,232.0 343.8,228.0 344.7,232.0 346.0,228.0 346.5,232.0 348.3,228.0 350.5,224.0 351.4,228.0 357.4,232.0 359.6,228.0 364.5,232.0 364.7,236.0 368.9,232.0 369.8,236.0 372.0,232.0 372.2,236.0 380.5,240.0 381.9,244.0 382.7,240.0 385.1,236.0 389.7,240.0 391.9,236.0 396.1,240.0 398.4,236.0 405.9,240.0 414.5,244.0 416.7,240.0 420.4,244.0 422.6,240.0 424.5,244.0 426.5,248.0 426.7,244.0 439.7,248.0 442.0,244.0 450.0,248.0 452.2,244.0 455.5,248.0 526.8,244.0 542.5,248.0 544.8,244.0 559.7,248.0 561.9,244.0 645.2,248.0 647.4,244.0 651.7,248.0 653.9,244.0 676.3,248.0 678.5,244.0 685.0,248.0 763.6,244.0 787.9,248.0 790.1,244.0 796.9,240.0 808.9,244.0 811.1,240.0 818.4,244.0 820.6,240.0 833.5,244.0 835.7,240.0 836.0,244.0 842.9,248.0 845.1,244.0 859.4,248.0 861.6,244.0 874.1,248.0 876.3,244.0 890.0,248.0"/>
-<text x="150" y="256" font-size="10">gleichzeitig laufende Runden, max 7</text></svg></section>
-<section><h2>Gesamt</h2><div class="kpis"><div class="kpi"><b>12</b><span>L&auml;ufe</span></div><div class="kpi"><b>67</b><span>Runden</span></div><div class="kpi"><b>29.5</b><span>Stunden Agentenzeit</span></div><div class="kpi"><b>46.3 M</b><span>Prompt-Token</span></div><div class="kpi"><b>3.02 M</b><span>erzeugte Token</span></div></div></section>
+<rect x="192.5" y="190" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R1</title></rect>
+<rect x="194.5" y="190" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R2</title></rect>
+<rect x="196.5" y="190" width="9.4" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R3</title></rect>
+<rect x="206.1" y="190" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R4</title></rect>
+<rect x="206.8" y="190" width="2.5" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R5</title></rect>
+<rect x="209.6" y="190" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>hermes-qwen-prune28k R6</title></rect>
+<text x="2" y="220" font-size="10">v3-hermes-qwen-ninfer</text>
+<rect x="834.0" y="208" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R1</title></rect>
+<rect x="835.1" y="208" width="2.2" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R2</title></rect>
+<rect x="839.0" y="208" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R3</title></rect>
+<rect x="844.5" y="208" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R1</title></rect>
+<rect x="845.5" y="208" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R2</title></rect>
+<rect x="847.5" y="208" width="9.7" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R3</title></rect>
+<rect x="857.3" y="208" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R4</title></rect>
+<rect x="858.6" y="208" width="5.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R5</title></rect>
+<rect x="863.7" y="208" width="21.0" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R6</title></rect>
+<rect x="884.7" y="208" width="5.3" height="14" fill="#e0202f" opacity=".8"><title>v3-hermes-qwen-ninfer R7</title></rect>
+<text x="2" y="238" font-size="10">v3-pi-qwen-ninfer</text>
+<rect x="816.2" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R1</title></rect>
+<rect x="816.5" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R2</title></rect>
+<rect x="816.9" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R3</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R1</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R2</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R3</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R4</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R5</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R6</title></rect>
+<rect x="813.7" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R7</title></rect>
+<rect x="813.3" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R1</title></rect>
+<rect x="813.4" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R2</title></rect>
+<rect x="813.4" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R3</title></rect>
+<rect x="813.4" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R4</title></rect>
+<rect x="813.5" y="226" width="2.0" height="14" fill="#e0202f" opacity=".8"><title>v3-pi-qwen-ninfer R5</title></rect>
+<polyline fill="none" stroke="#3a6fd8" stroke-width="1.5" points="150.0,280.0 151.0,284.0 154.9,280.0 156.7,284.0 157.0,280.0 161.6,284.0 163.8,280.0 163.8,276.0 163.8,272.0 163.8,268.0 164.3,272.0 164.3,276.0 164.6,272.0 164.6,276.0 164.8,272.0 165.1,268.0 165.4,272.0 165.5,276.0 165.5,280.0 165.6,284.0 165.7,280.0 165.9,276.0 166.2,272.0 166.4,276.0 166.4,272.0 166.7,268.0 167.0,272.0 167.1,276.0 167.2,272.0 167.4,276.0 167.5,272.0 167.6,276.0 167.7,272.0 167.8,268.0 167.8,264.0 167.8,260.0 168.0,256.0 168.1,260.0 168.2,264.0 168.3,260.0 168.4,264.0 168.5,268.0 168.6,264.0 168.8,260.0 168.9,264.0 169.1,260.0 169.2,264.0 169.3,260.0 169.6,256.0 169.6,260.0 169.8,256.0 169.9,260.0 170.0,264.0 170.1,268.0 170.1,272.0 170.1,276.0 170.1,272.0 170.4,268.0 170.6,272.0 170.6,268.0 170.8,272.0 170.9,268.0 170.9,272.0 171.1,268.0 171.4,264.0 171.5,268.0 171.6,272.0 171.6,268.0 171.9,264.0 172.0,268.0 172.1,264.0 172.2,268.0 172.4,264.0 172.6,260.0 172.7,264.0 173.4,268.0 173.6,264.0 174.2,268.0 174.2,272.0 174.7,268.0 174.8,272.0 175.0,268.0 175.1,272.0 176.0,276.0 176.2,280.0 176.2,276.0 176.5,272.0 177.0,276.0 177.3,272.0 177.7,276.0 178.0,272.0 178.9,276.0 179.8,280.0 180.1,276.0 180.5,280.0 180.7,276.0 181.0,280.0 181.2,284.0 181.2,280.0 182.7,284.0 182.9,280.0 183.8,284.0 184.1,280.0 184.4,284.0 192.5,280.0 194.3,284.0 194.5,280.0 196.2,284.0 196.5,280.0 205.8,284.0 206.1,280.0 206.6,284.0 206.8,280.0 209.3,284.0 209.6,280.0 210.3,284.0 219.2,280.0 221.9,284.0 222.2,280.0 222.9,276.0 224.3,280.0 224.6,276.0 225.4,280.0 225.6,276.0 227.1,280.0 227.3,276.0 227.4,280.0 228.1,284.0 228.4,280.0 230.0,284.0 230.2,280.0 231.7,284.0 231.9,280.0 233.4,284.0 813.3,280.0 813.3,284.0 813.4,280.0 813.4,284.0 813.4,280.0 813.4,284.0 813.4,280.0 813.4,284.0 813.5,280.0 813.5,284.0 813.7,280.0 813.7,276.0 813.7,272.0 813.7,268.0 813.7,264.0 813.7,260.0 813.7,256.0 813.7,260.0 813.7,264.0 813.7,268.0 813.7,272.0 813.7,276.0 813.7,280.0 813.7,284.0 816.2,280.0 816.5,276.0 816.5,280.0 816.9,284.0 816.9,280.0 817.5,284.0 834.0,280.0 835.0,284.0 835.1,280.0 837.3,284.0 839.0,280.0 840.4,284.0 844.5,280.0 845.4,284.0 845.5,280.0 847.5,284.0 847.5,280.0 857.2,284.0 857.3,280.0 858.6,284.0 858.6,280.0 863.6,284.0 863.7,280.0 884.7,284.0 884.7,280.0 890.0,284.0"/>
+<text x="150" y="292" font-size="10">gleichzeitig laufende Runden, max 7</text></svg></section>
+<section><h2>Gesamt</h2><div class="kpis"><div class="kpi"><b>17</b><span>L&auml;ufe</span></div><div class="kpi"><b>92</b><span>Runden</span></div><div class="kpi"><b>44.3</b><span>Stunden Agentenzeit</span></div><div class="kpi"><b>46.3 M</b><span>Prompt-Token</span></div><div class="kpi"><b>3.02 M</b><span>erzeugte Token</span></div></div></section>
 <section><h2>E-20260908T203536</h2><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
 <tr><td>1</td><td>4/6</td><td>—/24</td><td>16</td><td>37</td><td>1,371,155</td><td>83,153</td><td>2,247</td><td>0.91</td><td class="ok">ok</td><td class="dim">—</td></tr>
+</table></div></section>
+<section><h2>20260917T020302</h2><p class="setup">hermes · Qwen3.8-27B-ninfer · prune aus</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/5</td><td>—/24</td><td>19</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="ok">ok</td><td class="dim">fdcb2b6b</td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>2</td><td>6/5</td><td>—/24</td><td>38</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="ok">ok</td><td class="dim">c28b3be0</td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>3</td><td>6/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>25</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">c28b3be0 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip" title="9 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev http" style="left:15.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span></div></td></tr>
+</table></div></section>
+<section><h2>20260916T205515</h2><p class="setup">pi · Qwen3.8-27B-ninfer</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>6</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="ok">ok</td><td class="dim">e3b0c442</td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>2</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>6</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="ok">ok</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>3</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>10</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="ok">ok</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+</table></div></section>
+<section><h2>20260916T201230</h2><p class="setup">pi · Qwen3.8-27B-ninfer</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442</td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>2</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>3</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>4</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>5</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>6</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>7</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">local runtime without vLLM counters (ninfer :8100)</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+</table></div></section>
+<section><h2>20260916T200540</h2><p class="setup">pi · Qwen3.8-27B-ninfer</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">rc=1</td><td class="dim">e3b0c442</td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>2</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>3</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>4</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+<tr><td>5</td><td>0/5</td><td class="cap-noop" title="unver&auml;ndert zur Vorrunde">—/24</td><td>0</td><td colspan="5" class="dim">TimeoutError: timed out</td><td class="bad">rc=1</td><td class="dim">e3b0c442 <i class=noop>unver&auml;ndert</i></td></tr>
+<tr><td colspan="11"><div class="evstrip empty">keine Proxy-Daten</div></td></tr>
+</table></div></section>
+<section><h2>20260917T050549</h2><p class="setup">hermes · Qwen3.8-27B-ninfer · ctx 235.520 · prune aus</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
+<tr><td>1</td><td>6/5</td><td>—/24</td><td>16</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">059d33ea</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="17 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev write" style="left:61.7%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 600 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>2</td><td>6/5</td><td>—/24</td><td>34</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">ea1219e8</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="25 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev write" style="left:53.7%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 1110 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>3</td><td>6/5</td><td>—/24</td><td>168</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">77c69d14</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="103 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev compaction" style="left:62.8%" title="Proxy: Kompaktierung, 88331 → 3988 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:81.7%" title="Proxy: Kompaktierung, 89989 → 14159 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:85.3%" title="Proxy: Kompaktierung, 90472 → 14159 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:88.5%" title="Proxy: Kompaktierung, 91107 → 14159 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev write" style="left:11.3%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 1140 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>4</td><td>6/5</td><td>—/24</td><td>22</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">f2b27ea2</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="11 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev write" style="left:77.5%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 1020 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>5</td><td>6/5</td><td>—/24</td><td>87</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">598c7092</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="83 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev compaction" style="left:62.1%" title="Proxy: Kompaktierung, 89831 → 3974 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:66.9%" title="Proxy: Kompaktierung, 91654 → 14733 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:73.4%" title="Proxy: Kompaktierung, 92056 → 14870 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev write" style="left:7.5%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 391 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>6</td><td>6/5</td><td>—/24</td><td>363</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">04b6676c</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="147 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev compaction" style="left:13.0%" title="Proxy: Kompaktierung, 89951 → 2547 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:14.2%" title="Proxy: Kompaktierung, 94568 → 10705 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:15.7%" title="Proxy: Kompaktierung, 95166 → 10849 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev write" style="left:5.0%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 1080 s (alle 30 s abgetastet)"></span></div></td></tr>
+<tr><td>7</td><td>6/5</td><td>—/24</td><td>91</td><td colspan="5" class="dim">local runtime without vLLM counters (set ARENA_VLLM_METRICS </td><td class="ok">ok</td><td class="dim">3ccde97d</td></tr>
+<tr><td colspan="11"><div class="evstrip" title="86 Aufrufe"><span class="ev http" style="left:0.0%" title="Proxy: HTTP 400 vom Upstream, 1:1 durchgereicht">400</span><span class="ev compaction" style="left:24.4%" title="Proxy: Kompaktierung, 89240 → 2060 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev compaction" style="left:54.6%" title="Proxy: Kompaktierung, 87971 → 5114 Prompt-Token zwischen zwei Aufrufen"></span><span class="ev write" style="left:13.7%" title="Runner: mtime — erste Datei im Arbeitsverzeichnis nach 750 s (alle 30 s abgetastet)"></span></div></td></tr>
 </table></div></section>
 <section><h2>J-20260909T163414--hermes-qwen-prune-low</h2><p class="setup">hermes · Qwen3.8-27B-Instruct · ctx 65.536 · prune 28000</p><div class="scroll"><table><tr><th>R</th><th>gate</th><th>cap</th><th title="Wallzeit -- misst Parallellast mit">min*</th><th>req</th><th>prompt-tok</th><th>gen-tok</th><th>ø gen/req</th><th title="haengt von Serverwaerme und Session-Alter ab">cache*</th><th>exit</th><th>Build</th></tr>
 <tr><td>1</td><td>6/6</td><td>10/24</td><td>47</td><td>53</td><td>1,832,743</td><td>187,043</td><td>3,529</td><td>0.725</td><td class="ok">ok</td><td class="dim">202c6658</td></tr>
