@@ -1,0 +1,231 @@
+// ============================================================
+// ANTIFA SURVIVORS -- game data
+// Plain data only. The engine in game.js reads these arrays;
+// no code lives here. Later rounds add entries, not special cases.
+// ============================================================
+window.CFG = {
+  version: "0.4.0",
+
+  // ---- fixed timestep ----
+  fixedDt: 1 / 60,
+  maxStepsPerFrame: 5,
+  wallDtCap: 0.25,          // clamp per-pump delta (spiral-of-death guard)
+
+  // ---- world ----
+  world: { w: 2400, h: 2400 },
+
+  // ---- player base stats ----
+  player: {
+    radius: 16,
+    speed: 220,          // px/sec base move speed
+    maxHp: 100,
+    invulnTime: 0.7,     // i-frames after taking a hit
+    pickupRadius: 46,     // proximity at which dropped XP gems fly to the player
+  },
+
+  // ---- weapons ----
+  // All weapons auto-fire on cooldown; the engine dispatches by kind.
+  // Families: melee-arc (bat), projectile/wand (brick), thrown-arc/pool
+  // (molotov), boomerang (chain). Levels 1..maxLevel; per-level deltas
+  // below scale damage / cooldown / reach. `projectiles` grows by
+  // floor(level/4) for projectile weapons (data-driven, documented here).
+  weapons: [
+    {
+      id: "bat",
+      name: "Baseball bat",
+      kind: "melee-arc",       // VS family: whip -> melee arc in facing direction
+      startLevel: 1,           // the starting weapon
+      maxLevel: 8,
+      cooldown: 0.85,          // seconds between swings
+      damage: 12,
+      dmgPerLevel: 3,
+      cdPerLevel: 0.03,        // cooldown shortened per level
+      arcDeg: 70,              // full angular width of the swing cone
+      arcPerLevel: 4,          // extra arc degrees per level
+      range: 88,               // reach of the arc from player center
+      rangePerLevel: 3,        // extra reach per level
+      knockback: 330,          // impulse applied to hit enemies (px/sec)
+      swingTime: 0.18,         // visual swing duration
+      desc: "Auto-swings a melee arc in the facing direction with knockback.",
+    },
+    {
+      id: "brick",
+      name: "Brick",
+      kind: "projectile",      // VS family: magic wand -> auto-targets nearest
+      maxLevel: 8,
+      cooldown: 1.15,
+      damage: 9,
+      dmgPerLevel: 2,
+      cdPerLevel: 0.04,
+      projectiles: 1,          // per throw; +1 every 4 levels (see header)
+      projectileSpeed: 470,
+      projectileLife: 0.9,     // seconds before the brick crumbles
+      range: 640,              // targeting radius from the player
+      pierce: 0,               // hits the target and stops
+      spreadDeg: 12,           // fanned spread when multiple bricks fly
+      knockback: 90,
+      projRadius: 7,
+      desc: "Hurls a heavy brick at the nearest enemy. Reliable single-target damage.",
+    },
+    {
+      id: "molotov",
+      name: "Molotov cocktail",
+      kind: "thrown-arc",      // VS family: santa water / fire wand -> lobs a flask
+      maxLevel: 8,
+      cooldown: 2.8,
+      damage: 6,               // impact damage on the enemy struck
+      dmgPerLevel: 2,
+      cdPerLevel: 0.12,
+      poolRadius: 46,          // radius of the burning pool it shatters into
+      poolRadiusPerLevel: 5,
+      poolTick: 0.5,           // seconds between pool damage ticks
+      poolDamage: 3,           // damage per tick per enemy inside the pool
+      poolDamagePerLevel: 1,
+      poolDuration: 4.0,       // seconds the pool burns
+      poolDurationPerLevel: 0.4,
+      throwSpeed: 300,         // px/sec of the flight
+      range: 360,              // targeting radius
+      knockback: 40,
+      desc: "Lobs a flask that shatters into a burning pool. Damage over time.",
+    },
+    {
+      id: "chain",
+      name: "Chain",
+      kind: "boomerang",       // VS family: cross -> thrown out and returns
+      maxLevel: 8,
+      cooldown: 2.4,
+      damage: 14,
+      dmgPerLevel: 4,
+      cdPerLevel: 0.08,
+      chainSpeed: 380,
+      chainTargetRange: 520,  // how far a living enemy it can be thrown at
+      chainDistance: 300,      // travel distance before it turns back
+      chainDistancePerLevel: 12,
+      chainPierce: 8,          // enemies pierced per leg of the throw
+      chainHitCooldown: 0.35,  // per enemy re-hit interval while passing through
+      knockback: 200,
+      chainRadius: 12,         // collision radius of the chain head
+      projRadius: 8,
+      desc: "Hurls a whirling chain out and back, piercing everything on both legs.",
+    },
+  ],
+
+  // ---- passives (array exists from round 1; populated in later rounds) ----
+  passives: [],
+
+  // ---- enemies ----
+  enemies: [
+    {
+      id: "skinhead",
+      name: "Skinhead goon",
+      radius: 16,
+      speed: 95,               // px/sec chase speed (base; charges below)
+      chargeTrigger: 320,      // inside this distance the goon rears back...
+      chargeMult: 2.4,         // ...and lunges at this speed multiple
+      chargeTime: 0.55,        // lunge duration
+      chargeCool: 2.6,         // time between lunges
+      hp: 24,
+      damage: 8,               // contact damage per hit
+      attackCooldown: 0.9,
+      xp: 1,
+      color: "#2b4d8f",        // faction blue jacket
+      skin: "#d9a066",
+      boots: "#111",
+      knockbackResist: 0,
+    },
+    {
+      id: "torchbearer",
+      name: "Torchbearer",
+      kind: "marcher",         // slow melee, marches toward the player in formation
+      radius: 20,
+      speed: 72,               // slow banker; no charge, steady march
+      formationSpacing: 52,    // px between marchers in the line
+      hp: 70,
+      damage: 12,
+      attackCooldown: 1.4,
+      xp: 3,
+      color: "#3a3f4a",
+      skin: "#d9a066",
+      boots: "#111",
+      torch: true,             // carries a lit torch (drawn with a flame)
+      knockbackResist: 0.25,
+    },
+    {
+      id: "troll",
+      name: "Troll",
+      kind: "swarmer",         // tiny, fast, arrives in swarms
+      radius: 10,
+      speed: 150,
+      hp: 8,
+      damage: 4,
+      attackCooldown: 0.7,
+      xp: 1,
+      swarmAngleWidth: 50,     // degrees of the arc a swarm packs into
+      color: "#6b4f2f",
+      skin: "#8fae5f",
+      boots: "#222",
+      knockbackResist: 0,
+    },
+  ],
+
+  // ---- waves (data-driven burst groups; each owns its own timer) ----
+  waves: {
+    groups: [
+      { id: "skinhead",   enemy: "skinhead",   start: 0,  baseInterval: 2.2, intervalFloor: 0.55, rampTime: 180, burstBase: 2, burstMax: 6,  edgeMargin: 80 },
+      { id: "torchbearer",enemy: "torchbearer",start: 30, baseInterval: 5.5, intervalFloor: 2.6,  rampTime: 150, burstBase: 4, burstMax: 10, edgeMargin: 90 },
+      { id: "troll",      enemy: "troll",      start: 45, baseInterval: 9,   intervalFloor: 3.5,  rampTime: 200, burstBase: 8, burstMax: 20, edgeMargin: 60 },
+    ],
+    maxAlive: 240,             // hard cap on simultaneous enemies (perf)
+  },
+
+  // ---- xp / leveling ----
+  xp: { base: 6, growth: 4 },   // xp needed for level n = base + growth*(n-1)
+  maxLevel: 8,                // weapons level 1..8; per-level deltas above
+
+  // ---- stages (districts) and victory ----
+  stageSeconds: 90,            // 1 district per 90s of survival
+  maxStage: 6,                 // surviving past this wins the run
+
+  // ---- upgrade pool (generic stat effects; later rounds add passives etc.) ----
+  // Each upgrade has an effects list the engine applies generically.
+  upgrades: [
+    { id: "dmg",   name: "Sharpened steel", desc: "+15% weapon damage",      weight: 10, effects: [{ field: "dmgMul",  op: "mul", value: 1.15 }] },
+    { id: "cd",    name: "Rapid swings",    desc: "-12% weapon cooldown",    weight: 10, effects: [{ field: "cdMul",    op: "mul", value: 0.88 }] },
+    { id: "spd",   name: "Fresh soles",     desc: "+8% move speed",          weight: 8,  effects: [{ field: "speedMul", op: "mul", value: 1.08 }] },
+    { id: "area",  name: "Wide arc",        desc: "+12% weapon range & arc", weight: 7,  effects: [{ field: "areaMul",  op: "mul", value: 1.12 }] },
+    { id: "armor", name: "Thick jacket",    desc: "+15 max HP, heal 15",     weight: 7,  effects: [{ field: "maxHp",   op: "add",  value: 15 }, { field: "hp", op: "heal", value: 15 }] },
+    { id: "heal",  name: "Field dressing",  desc: "Heal 40 HP now",          weight: 5,  effects: [{ field: "hp",      op: "heal", value: 40 }] },
+  ],
+
+  // ---- autoplay policy (scripted, data-driven; grows in later rounds) ----
+  autoplay: {
+    activationDelay: 1.0,      // seconds after title before starting a run
+    decisionInterval: 0.3,     // recompute move target this often
+    kiteRadius: 260,           // distance inside which enemies are feared
+    wantDistance: 70,          // keep this far from the nearest enemy
+    fleeWeight: 1.0,           // push away from the nearest cluster
+    seekWeight: 0.25,          // mild attraction keeps enemies in weapon range
+    dangerWeight: 2.0,         // extra push when very close to an enemy
+    restartDelay: 2.5,         // auto-restart a finished run (keeps it measurable)
+    upgradeWeightTable: { dmg: 10, cd: 10, spd: 8, area: 7, armor: 7, heal: 5 },
+    // weapon pick weights (ids are "new_<id>" / "lvl_<id>" overlay choices)
+    weaponWeights: { new_brick: 14, new_molotov: 12, new_chain: 12, lvl_bat: 13, lvl_brick: 13, lvl_molotov: 12, lvl_chain: 12 },
+  },
+
+  // ---- audio ----
+  // Punk soundtrack: oscillator bass, noise drums, WaveShaperNode distortion.
+  // Chord engine: A1 pedal with two alternating voicings; 4-bar shuffle.
+  sound: {
+    masterGain: 0.22,
+    bpm: 184,
+    distortion: { amount: 0.85, lowpassHz: 4600, highpassHz: 75 },
+    bass: { gain: 0.55, pattern: [55, 55, 65.41, 49, 55, 73.42, 65.41, 49] },  // per-bar root
+    chords: [
+      { size: 1,                rootHz: 220.0, voicing: [220.0, 261.63, 329.63] },  // Am
+      { size: 1,                rootHz: 220.0, voicing: [220.0, 293.66, 349.23] },  // Am7-ish
+      { size: 2,                rootHz: 261.63, voicing: [261.63, 329.63, 392.0] },  // C
+      { size: 2,                rootHz: 196.0,  voicing: [196.0, 246.94, 293.66] },  // G
+    ],
+    drums: { kickSteps: [0, 4, 8, 12], snareSteps: [4, 12], hatEvery: 2 },
+  },
+};

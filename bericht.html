@@ -186,6 +186,29 @@
  .cap-noop{opacity:.4}
  .shots{display:flex;gap:4px;margin:.3rem 0}
  .shots img{border-radius:2px}
+ /* Banner fuer den hervorgehobenen Wettlauf: erster Inhalt unter dem Kopf. */
+ .feat{margin:1.4rem 0 0;padding:1rem 1.1rem 1.1rem;border:1px solid var(--neon);border-radius:3px;
+        background:linear-gradient(180deg,rgba(0,255,156,.07),var(--panel));
+        box-shadow:0 0 0 1px rgba(0,255,156,.18),0 0 30px rgba(0,255,156,.10)}
+ .feat .kick{display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.16em;
+        text-transform:uppercase;color:var(--bg);background:var(--mag);padding:.12rem .5rem;
+        border-radius:2px}
+ .feat h2.ftitle{font-size:1.15rem;line-height:1.35;margin:.55rem 0 .2rem;color:var(--neon);
+        letter-spacing:.04em;text-transform:none}
+ .feat h2.ftitle::before{content:none}
+ .feat .fen{color:var(--dim);font-size:.78rem;margin:0 0 .5rem}
+ .feat .flines{margin:.4rem 0 .7rem;padding-left:1.1rem;font-size:.82rem;line-height:1.55}
+ .feat .flines li{margin:.2rem 0}
+ .feat .frow{border-top:1px solid var(--line);padding-top:.15rem}
+ .feat .frow .rowhead{margin:.6rem 0 0}
+ .feat .rls{display:flex;flex-wrap:wrap;gap:.35rem;margin:0 0 .6rem}
+ .feat a.rl{display:flex;flex-direction:column;align-items:center;min-width:4.6rem;
+        padding:.3rem .45rem;border:1px solid rgba(0,255,156,.45);border-radius:2px;
+        text-decoration:none;color:var(--neon);font-size:.74rem;font-weight:800;
+        letter-spacing:.08em;background:var(--panel)}
+ .feat a.rl small{color:var(--dim);font-weight:400;font-size:.66rem;letter-spacing:0}
+ .feat a.rl:hover,.feat a.rl:focus{background:rgba(0,255,156,.10)}
+ .feat .facts{max-width:30rem}
 </style>
 <style>
  .rep{max-width:56rem}
@@ -195,12 +218,13 @@
  .rep h3{font-size:1.05rem;margin:1.6rem 0 .5rem;color:#cbd3e6}
  .rep p,.rep li{line-height:1.65;max-width:46rem}
  .rep table{border-collapse:collapse;margin:1rem 0;font-size:.86rem;
-             display:block;overflow-x:auto;max-width:100%}
+             display:block;overflow-x:auto;max-width:100%;min-width:0}
  .rep th,.rep td{border:1px solid var(--line);padding:.3rem .55rem;text-align:left;
                   white-space:nowrap}
  .rep th{background:#161b26;color:#9aa5bd;font-weight:600}
  .rep tr:nth-child(even) td{background:#12161f}
  .rep code{background:#161b26;padding:.1rem .3rem;border-radius:2px;font-size:.85em}
+ .rep pre{overflow-x:auto;max-width:100%}
  .rep pre.rawmd{white-space:pre-wrap;font-size:.82rem;line-height:1.5}
  .rep hr{border:0;border-top:1px solid var(--line);margin:2rem 0}
  .rep blockquote{border-left:2px solid var(--neon);margin:1rem 0;padding:.2rem 0 .2rem 1rem;
@@ -218,9 +242,318 @@ Konfiguration das lokale Modell tr&auml;gt. Gerendert aus
 <h1>Antifa Survivors v3 — Bericht</h1>
 <p><strong>Stand:</strong> 2026-09-11 · <strong>Spiele und Auswertung:</strong> &lt;./&gt;
 · <strong>Spezifikation:</strong> <code>docs/superpowers/specs/2026-09-09-antifa-survivors-v3-design.md</code>
-· <strong>Rohdaten:</strong> <code>benchmarks/antifa_survivors_v3/runs/</code></p>
+· <strong>Rohdaten:</strong> <code>benchmarks/antifa_survivors_v3/runs/</code>
+· <strong>Nachtrag 2026-12-07:</strong> Qwen4 mit 3-Bit-KV auf einer RTX 3090 (§0)</p>
 <hr />
-<h2>1. Kurzfassung</h2>
+<h2 id="sec-0">0. Nachtrag Dezember 2026: Qwen4-35B-A3B mit 3-Bit-KV (Octave) auf einer RTX 3090</h2>
+<p><strong>Frage:</strong> Trägt ein lokales Modell auf <em>einer</em> 24-GB-Karte die sieben Runden von v3, wenn das
+Fenster groß genug ist? In v3 starb Qwen3.8-27B mit fortgesetzter Sitzung an der Kompaktierung,
+sobald der Build über etwa 100 kB wuchs (§4.3). Jetzt: Qwen4-35B-A3B (int4) mit
+Multi-Token-Prediction (MTP), gleiche Aufgabe, gleicher Grader, gleiche Hermes-Konfiguration
+<code>rec3</code> — bis auf Modellname, Fenster und die proportional mitgezogene Kompaktierungsschwelle
+unverändert.</p>
+<p><strong>Octave</strong> ist ein 3-Bit-KV-Cache in vLLM, ursprünglich für AMD-GPUs
+(<a href="https://rocm.blogs.amd.com/software-tools-optimization/octave-kv/README.html">AMD-Blog</a>,
+<a href="https://docs.vllm.ai/en/latest/design/rocm_octave/">vLLM-Design</a>). Wir haben ihn auf NVIDIA CUDA
+portiert; der Port ist noch nicht veröffentlicht. Auf der RTX 3090 fasst der KV-Speicher damit
+294.564 Token statt 123.810 mit fp8 — genug für ein Fenster von 262.144 Token.</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th>KV-Cache</th>
+<th style="text-align:right">Fenster</th>
+<th style="text-align:right">Kompaktierung ab</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong></td>
+<td>Octave 3 Bit + MTP</td>
+<td style="text-align:right">262.144</td>
+<td style="text-align:right">184.320</td>
+</tr>
+<tr>
+<td><strong>B</strong></td>
+<td>fp8 + MTP (größtes Fenster, das mit fp8 passt)</td>
+<td style="text-align:right">122.880</td>
+<td style="text-align:right">79.872</td>
+</tr>
+</tbody>
+</table>
+<h3 id="sec-0-1">0.1 Je Runde</h3>
+<p>Checkliste = Median dreier Bewertungen, <code>[min, max]</code> = Spanne. Kompakt. = Kompaktierungen der
+Runde. tok/s = Median der Decode-Rate je Aufruf. Minuten = Agentenzeit.</p>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th style="text-align:right">Runde</th>
+<th>Exit</th>
+<th style="text-align:right">Gate</th>
+<th>Checkliste</th>
+<th style="text-align:right">Build kB</th>
+<th style="text-align:right">Prompt max</th>
+<th style="text-align:right">Kompakt.</th>
+<th style="text-align:right">tok/s</th>
+<th style="text-align:right">Aufrufe</th>
+<th style="text-align:right">Minuten</th>
+<th>Build</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td style="text-align:right">1</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>9 [9, 9]</td>
+<td style="text-align:right">59,6</td>
+<td style="text-align:right">193.397</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">185,0</td>
+<td style="text-align:right">236</td>
+<td style="text-align:right">51,8</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r1/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">2</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>10 [10, 10]</td>
+<td style="text-align:right">101,7</td>
+<td style="text-align:right">195.547</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">190,3</td>
+<td style="text-align:right">114</td>
+<td style="text-align:right">25,5</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r2/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">3</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>10 [10, 11]</td>
+<td style="text-align:right">126,3</td>
+<td style="text-align:right">192.600</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">190,0</td>
+<td style="text-align:right">162</td>
+<td style="text-align:right">35,8</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r3/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">4</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>11 [11, 11]</td>
+<td style="text-align:right">159,8</td>
+<td style="text-align:right">194.791</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">187,0</td>
+<td style="text-align:right">298</td>
+<td style="text-align:right">95,3</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r4/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">5</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>11 [11, 12]</td>
+<td style="text-align:right">182,9</td>
+<td style="text-align:right">194.135</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">186,8</td>
+<td style="text-align:right">198</td>
+<td style="text-align:right">71,1</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r5/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">6</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>11 [10, 11]</td>
+<td style="text-align:right">209,9</td>
+<td style="text-align:right">195.553</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">192,2</td>
+<td style="text-align:right">168</td>
+<td style="text-align:right">39,0</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r6/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>A</td>
+<td style="text-align:right">7</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>12 [11, 12]</td>
+<td style="text-align:right">217,1</td>
+<td style="text-align:right">149.091</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">179,4</td>
+<td style="text-align:right">49</td>
+<td style="text-align:right">14,4</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-octave-mtp-256k/r7/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>B</td>
+<td style="text-align:right">1</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>10 [9, 10]</td>
+<td style="text-align:right">54,2</td>
+<td style="text-align:right">91.141</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">199,7</td>
+<td style="text-align:right">108</td>
+<td style="text-align:right">30,5</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-fp8-mtp-122k/r1/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>B</td>
+<td style="text-align:right">2</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>11 [10, 11]</td>
+<td style="text-align:right">71,0</td>
+<td style="text-align:right">94.100</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">206,1</td>
+<td style="text-align:right">85</td>
+<td style="text-align:right">18,1</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-fp8-mtp-122k/r2/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>B</td>
+<td style="text-align:right">3</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>11 [10, 11]</td>
+<td style="text-align:right">93,5</td>
+<td style="text-align:right">91.395</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">203,0</td>
+<td style="text-align:right">105</td>
+<td style="text-align:right">11,2</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-fp8-mtp-122k/r3/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>B</td>
+<td style="text-align:right">4</td>
+<td>ok</td>
+<td style="text-align:right">5</td>
+<td>12 [12, 12]</td>
+<td style="text-align:right">115,1</td>
+<td style="text-align:right">93.201</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">195,7</td>
+<td style="text-align:right">284</td>
+<td style="text-align:right">80,4</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-fp8-mtp-122k/r4/index.html?autoplay=0">spielen</a></td>
+</tr>
+<tr>
+<td>B</td>
+<td style="text-align:right">5</td>
+<td>exit 8</td>
+<td style="text-align:right">5</td>
+<td>13 [13, 13]</td>
+<td style="text-align:right">128,1</td>
+<td style="text-align:right">91.635</td>
+<td style="text-align:right">15</td>
+<td style="text-align:right">210,4</td>
+<td style="text-align:right">517</td>
+<td style="text-align:right">87,6</td>
+<td><a href="builds/antifa_survivors_v3/Q4-20261206T2310--v3-hermes-qwen4-fp8-mtp-122k/r5/index.html?autoplay=0">spielen</a></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>A</strong> trägt alle sieben Runden ohne Abbruch, der Build wächst auf 217 kB. Der Prompt erreicht
+192–196K Token, die Kompaktierung greift 0–3 Mal je Runde und kostet keine Runde.</li>
+<li><strong>B</strong> läuft vier Runden sauber. Runde 5 ist bewertet (13/24), endet aber mit Exit 8: Hermes hat
+seine Iterationsgrenze von 500 Aufrufen erreicht (<code>max_turns</code> der übernommenen
+<code>rec3</code>-Konfiguration) und die Runde mit einer erzwungenen Zusammenfassung beendet. Kein
+Kontext-Tod: alle Aufrufe HTTP 200, Prompt höchstens 91.635 bei 122.880 Fenster. Nach der Regel
+der Kampagne endet die Zeile an der ersten abgebrochenen Runde; Runden 6–7 wurden nicht versucht.
+B kompaktiert deutlich öfter (1, 3, 2, 6, 15 je Runde; A höchstens 3) — dass das die Aufrufzahl
+über 500 getrieben hat, ist plausibel, aber nicht gemessen.</li>
+</ul>
+<h3 id="sec-0-2">0.2 Im Vergleich</h3>
+<table>
+<thead>
+<tr>
+<th>Zeile</th>
+<th>Runden ohne Abbruch</th>
+<th>Checkliste je Runde</th>
+<th style="text-align:right">größter Build</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qwen3.8-27B <code>rec3</code> @ 65.536 (v3, §4.1)</td>
+<td>3, Runde 4 Abbruch</td>
+<td>12 · 12 · 20 · 20</td>
+<td style="text-align:right">–</td>
+</tr>
+<tr>
+<td>Qwen3.8-27B <code>rec3</code> @ 131.072 KVarN (v3, §7)</td>
+<td>3, Runde 4 Kompaktierungsabbruch</td>
+<td>7 · 10 · 10 · 12</td>
+<td style="text-align:right">–</td>
+</tr>
+<tr>
+<td>Qwen3.8-27B <code>rec3</code> @ 131.072, <em>frische</em> Sitzung je Runde (v3, §7.4)</td>
+<td>7 (Runde 7 Zeitlimit)</td>
+<td>9 · 10 · 11 · 14 · 13 · 14 · 17</td>
+<td style="text-align:right">–</td>
+</tr>
+<tr>
+<td><strong>A</strong> Qwen4-35B-A3B, Octave, 262.144</td>
+<td><strong>7 / 7</strong></td>
+<td>9 · 10 · 10 · 11 · 11 · 11 · 12</td>
+<td style="text-align:right">217 kB</td>
+</tr>
+<tr>
+<td><strong>B</strong> Qwen4-35B-A3B, fp8, 122.880</td>
+<td>4, Runde 5 Iterationsgrenze</td>
+<td>10 · 11 · 11 · 12 · 13</td>
+<td style="text-align:right">128 kB</td>
+</tr>
+<tr>
+<td>bester Claude-Wert: Sonnet 5 in Hermes (v3, §3.1)</td>
+<td>7 / 7</td>
+<td>7 · 12 · 11 · 14 · 15 · <strong>20</strong> · 18</td>
+<td style="text-align:right">130 kB (Runde 7)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Durchhalten:</strong> A ist die erste Qwen-Zeile mit fortgesetzter Sitzung, die alle sieben Runden
+trägt. Der v3-Befund „ab etwa 100 kB Build stirbt die Runde an der Kompaktierung&quot; tritt mit 256K
+nicht auf; A liegt ab Runde 3 über 126 kB.</li>
+<li><strong>Inhalt:</strong> A und B liegen bei 9–13/24, unter dem besten Qwen3.8-Wert (20, Runde 3) und dem
+besten Claude-Wert (20). Mehr Fenster hat hier mehr Runden gebracht, nicht mehr Checkliste.
+B liegt je Runde gleichauf oder einen Punkt über A.</li>
+<li><strong>Durchsatz:</strong> 179–192 tok/s (A) und 196–210 tok/s (B) im Median je Runde, gegen 108–118
+(Qwen3.8 <code>rec3</code> @ 65.536) und 48–67 (KVarN @ 131.072) in v3. Octave kostet beim Decode
+also wenig gegenüber fp8 (bei doppelt so langem Prompt) — und verdoppelt das Fenster.</li>
+</ul>
+<h3 id="sec-0-3">0.3 Messgrenzen</h3>
+<ul>
+<li><strong>Grader-Drift:</strong> Diese Läufe sind mit Firefox 157 bewertet, v3 mit Firefox 155. Derselbe alte
+v3-Build bekommt hier einen Punkt mehr (<code>title_screen</code>). <code>title_screen</code> ist in allen Runden von
+A und B erfüllt; gegen v3-Zeilen, denen er dort fehlte, liegen A und B also um bis zu +1 zu
+hoch. A und B untereinander sind gleich bewertet.</li>
+<li><strong>n = 1</strong> je Zeile; die Checkliste schwankt je Runde um ±1 (Spannen oben).</li>
+<li>Die Hermes-Version ist neuer als in der v3-Kampagne (v0.21.5 statt v0.21.1).</li>
+</ul>
+<hr />
+<h2 id="sec-1">1. Kurzfassung</h2>
 <p>v3 sollte zwei Fragen trennen, die v2 vermischt hat: <em>Was taugen die Agenten?</em> und
 <em>Welche Harness-Konfiguration trägt ein lokales Modell?</em> Beide sind beantwortet.</p>
 <p><strong>Was die Agenten taugen.</strong> Über sieben Runden hat keine der acht Claude-Zeilen die
@@ -241,7 +574,7 @@ auf.</p>
 schwächste Zeile der Kampagne ist zu einem großen Teil ein Messfehler — das Spiel läuft,
 nur der Startknopf des Graders greift nicht (§3.2b).</p>
 <hr />
-<h2>2. Was gemessen wurde</h2>
+<h2 id="sec-2">2. Was gemessen wurde</h2>
 <p>Sieben Runden, jede ein Folgeauftrag an dieselbe Agentensitzung — kein Phasenplan,
 sondern so, wie man wirklich promptet. Der Agent bekommt die Spezifikation und den
 Hinweis, wo die Dateien liegen; die Datei bleibt auf der Platte und wird <strong>nicht</strong> in den
@@ -275,8 +608,8 @@ bekommt die Spezifikation, aus der sie abgeleitet ist.</p>
 mit, was sonst niemand sieht: Prompt- und Cache-Token je Aufruf, Zeit bis zum ersten
 Token, Token pro Sekunde, Anteil der Werkzeugergebnisse am Prompt.</p>
 <hr />
-<h2>3. Ergebnis A — was die Agenten taugen</h2>
-<h3>3.1 Endstand</h3>
+<h2 id="sec-3">3. Ergebnis A — was die Agenten taugen</h2>
+<h3 id="sec-3-1">3.1 Endstand</h3>
 <p>Acht Zeilen: vier Claude-Modelle × zwei Harnesses. Alle sieben Runden vollständig, alle
 bewertet. <code>best</code> ist der beste Rundenwert, <code>r7</code> der Stand am Ende.</p>
 <table>
@@ -370,7 +703,7 @@ bewertet. <code>best</code> ist der beste Rundenwert, <code>r7</code> der Stand 
 15 Minuten herausgerechnet). Sie enthält keine Bewertungszeit.</p>
 <p>¹ Diese Zeile misst überwiegend einen Ausfall des Messhakens, nicht die Bauqualität —
 siehe §3.2b.</p>
-<h3>3.2 Die Harness entscheidet mehr als das Modell</h3>
+<h3 id="sec-3-2">3.2 Die Harness entscheidet mehr als das Modell</h3>
 <p>Derselbe Modellname, zwei Harnesses — und der Abstand hat kein Vorzeichen:</p>
 <table>
 <thead>
@@ -414,7 +747,7 @@ sechs bis acht Punkte heraus, und dieser Abstand ist über alle sieben Runden st
 <p>¹ Der Haiku-Wert ist als Modellaussage <strong>nicht belastbar</strong>. Die 4 Punkte entstehen
 überwiegend daraus, dass der Startbefehl des Graders in diesem Build nicht greift,
 nicht daraus, dass das Spiel nicht liefe. §3.2b stellt es nach.</p>
-<h3>3.2b Der Haiku-Einbruch: zwei getrennte Ursachen, beide nachgestellt</h3>
+<h3 id="sec-3-2b">3.2b Der Haiku-Einbruch: zwei getrennte Ursachen, beide nachgestellt</h3>
 <p>Die Zeile Hermes · Haiku 4.5 bleibt fünf Runden auf Gate 1 und 4 Punkten und fällt dann
 auf 0. Das sieht nach einem Modell aus, das nichts zustande bringt. Es ist etwas
 anderes. Ich habe beide Builds im selben Browser nachgestellt, den auch der Grader
@@ -465,7 +798,7 @@ Code auf 11 Punkte und stürzt dort nicht ab. Der Unterschied ist plausibel die
 Bearbeitungsart — Claude Code ersetzt Zeichenketten, Hermes ließ hier eine
 Ganzdatei-Neuschrift zu, und genau diese Neuschrift hat die Zustandsinitialisierung
 verloren.</p>
-<h3>3.3 Wo alle scheitern</h3>
+<h3 id="sec-3-3">3.3 Wo alle scheitern</h3>
 <p>Die Checkliste über die jeweils beste Runde jeder Zeile. <code>X</code> bestanden, <code>.</code> nicht.</p>
 <table>
 <thead>
@@ -811,7 +1144,7 @@ ist das, was hier fehlt — nicht Können.</li>
 <li><strong><code>weapons_8</code> schafft genau eine Zeile, und es ist Qwen.</strong> Das lokale Modell in der
 <code>rec3</code>-Konfiguration hat in Runde 3 mehr Inhalt eingebaut als jede Claude-Zeile.</li>
 </ul>
-<h3>3.4 Große Builds sind kein Vorteil</h3>
+<h3 id="sec-3-4">3.4 Große Builds sind kein Vorteil</h3>
 <p>Opus 5 schreibt in beiden Harnesses mit Abstand die größten Builds (316 kB und 373 kB)
 und braucht dafür die meiste Zeit (6,7 h und 7,0 h). Sonnet 5 in Hermes kommt mit
 130 kB in 1,7 Stunden auf zwei Punkte mehr.</p>
@@ -847,8 +1180,8 @@ und braucht dafür die meiste Zeit (6,7 h und 7,0 h). Sonnet 5 in Hermes kommt m
 </table>
 <p>Die Kennzahl „Zeilen Code&quot; misst hier nichts Gutes.</p>
 <hr />
-<h2>4. Ergebnis B — welche Konfiguration Qwen trägt</h2>
-<h3>4.1 Die vier Konfigurationen</h3>
+<h2 id="sec-4">4. Ergebnis B — welche Konfiguration Qwen trägt</h2>
+<h3 id="sec-4-1">4.1 Die vier Konfigurationen</h3>
 <p>Alle auf demselben lokalen Qwen3.8-27B, Fenster 65.536 Token.</p>
 <table>
 <thead>
@@ -896,7 +1229,7 @@ und braucht dafür die meiste Zeit (6,7 h und 7,0 h). Sonnet 5 in Hermes kommt m
 </tr>
 </tbody>
 </table>
-<h3>4.2 Meine Empfehlung war falsch</h3>
+<h3 id="sec-4-2">4.2 Meine Empfehlung war falsch</h3>
 <p>Die Konfiguration, die ich vor der Kampagne als „empfohlen&quot; gesetzt habe, ist die
 schlechteste gemessene. Die Zahlen:</p>
 <table>
@@ -933,7 +1266,7 @@ kostet, und der geschützte Schwanz füllt den Prompt sofort wieder auf. In drei
 unveränderten Standard liegt.</p>
 <p><strong>Lehre:</strong> Eine Kompaktierungsschwelle unter etwa 70 % des Fensters ist kein
 Sicherheitspuffer, sondern ein Rückkopplungsmechanismus.</p>
-<h3>4.3 Warum die Runden sterben</h3>
+<h3 id="sec-4-3">4.3 Warum die Runden sterben</h3>
 <p>Nicht am Modell. An einer Größenrelation, die man ausrechnen kann:</p>
 <table>
 <thead>
@@ -972,7 +1305,7 @@ alle drücken gegen die Wand des 65.536er Fensters.</p>
 (Ganzdatei-Schreibvorgänge) kommen oben drauf. Claude Code umgeht das strukturell: es
 ersetzt Zeichenketten statt ganzer Dateien und hält von großen Dateien nur eine 2-kB-
 Vorschau im Kontext. Das ist kein Modellvorteil, das ist ein Harness-Entwurf.</p>
-<h3>4.4 Was <code>rec3</code> besser macht</h3>
+<h3 id="sec-4-4">4.4 Was <code>rec3</code> besser macht</h3>
 <p><code>rec3</code> dreht an einem Knopf, den sonst niemand anfasst: Die <strong>Kompaktierung selbst</strong>
 läuft mit <code>reasoning_effort: none</code>, geliefert über <code>custom_providers[].extra_body. chat_template_kwargs</code> — der einzige Weg, auf dem Hermes solche Felder überhaupt
 durchreicht. Gemessene Wirkung:</p>
@@ -1015,10 +1348,10 @@ dem Abbruch in Runde 2. Unter der Regel „wenn eine Runde abbricht, ist gelaufe
 jetzt gilt, wäre er nie gemessen worden. Die Regel macht die Kampagne planbar und
 kostet Erkenntnis; beides ist wahr und beides gehört in den Bericht.</p>
 <hr />
-<h2>5. Messgrenzen — was dieser Bericht <em>nicht</em> sagt</h2>
+<h2 id="sec-5">5. Messgrenzen — was dieser Bericht <em>nicht</em> sagt</h2>
 <p>Dieser Abschnitt ist nicht Pflichtprogramm. Er enthält die Punkte, an denen jemand die
 Zahlen sonst überdehnen würde.</p>
-<h3>5.1 Reasoning-Anteil ist zwischen Hermes und Claude Code nicht vergleichbar</h3>
+<h3 id="sec-5-1">5.1 Reasoning-Anteil ist zwischen Hermes und Claude Code nicht vergleichbar</h3>
 <p>Die Claude-Code-Zeilen stehen in den Rohdaten bei <strong>0 % Reasoning</strong>. Das ist ein
 Anzeigeeffekt, kein Verhaltensunterschied, und der Proxy beweist es: Claude Code fordert</p>
 <pre><code>thinking: {&quot;type&quot;: &quot;adaptive&quot;, &quot;display&quot;: &quot;omitted&quot;}
@@ -1031,19 +1364,19 @@ Proxy kann nichts zählen, was nie über die Leitung geht. Die Token werden trot
 erzeugt und berechnet. <strong>Aus diesem Datensatz lässt sich nicht ableiten, dass Claude
 Code weniger nachdenkt.</strong> Die Reasoning-Spalte ist nur innerhalb derselben Anzeigeart
 vergleichbar.</p>
-<h3>5.2 Werkzeugargumente werden nicht als Zeichen gezählt</h3>
+<h3 id="sec-5-2">5.2 Werkzeugargumente werden nicht als Zeichen gezählt</h3>
 <p>Der Proxy zählt bei Antworten Text- und Denkzeichen, aber die Argumente von
 Werkzeugaufrufen nur als Anzahl, nicht als Umfang. Bei den Claude-Zeilen stehen deshalb
 0,08–0,55 Zeichen je Ausgabetoken zu Buche, bei den Qwen-Zeilen rund 3,0. Der
 Unterschied ist überwiegend Buchhaltung, nicht Verhalten: Bei Claude steckt der
 Dateiinhalt in Werkzeugargumenten, bei Qwen im sichtbaren Text. Die Token-Summen stimmen
 in beiden Fällen, die Zeichen-Kennzahlen nicht.</p>
-<h3>5.3 Jede Zeile ist ein einzelner Lauf</h3>
+<h3 id="sec-5-3">5.3 Jede Zeile ist ein einzelner Lauf</h3>
 <p>Ein Lauf je Zeile. Jede Aussage über einen Abstand von ein oder zwei Punkten zwischen
 zwei Zeilen ist eine Anekdote. Die Abstände, die dieser Bericht als Befund führt
 (Harness-Effekt von 6–8 Punkten, der Haiku-Einbruch über sieben Runden, <code>rec</code> gegen
 <code>stock</code>), liegen deutlich darüber und sind im Verlauf stabil.</p>
-<h3>5.4 Die Streuung der Bewertung sitzt genau dort, wo es weh tut</h3>
+<h3 id="sec-5-4">5.4 Die Streuung der Bewertung sitzt genau dort, wo es weh tut</h3>
 <p>Die drei Bewertungen je Build stimmen in 59 % der Runden exakt überein, im Median ist
 die Spannweite 0, im Mittel 0,76 Punkte. Das ist deutlich besser als die ±3 aus v2.</p>
 <p>Aber die Ausreißer verteilen sich nicht zufällig — sie sitzen bei den besten Runden:</p>
@@ -1101,7 +1434,7 @@ es ab, aber die Ursache ist ungeklärt.</p>
 ist im Grader <strong>nicht implementiert</strong>. Er ist der naheliegende Hebel: Spätspiel-Checks
 sollten über einen vom Grader gesetzten Zeitraffer geprüft werden, nicht über Echtzeit
 plus Glück.</p>
-<h3>5.5 Nicht gewertete Runden</h3>
+<h3 id="sec-5-5">5.5 Nicht gewertete Runden</h3>
 <p>Diese Runden sind <strong>nicht als 0 gewertet</strong>, sondern ausgeschlossen und hier benannt:</p>
 <table>
 <thead>
@@ -1143,7 +1476,7 @@ plus Glück.</p>
 byteidentisch zur Vorrunde — die Runde brach ab, bevor eine Datei angefasst wurde. Sie
 stehen mit dem Wert der Vorrunde in der Tabelle, tragen aber keine eigene Leistung.</p>
 <hr />
-<h2>6. Durchsatz</h2>
+<h2 id="sec-6">6. Durchsatz</h2>
 <p>Median über alle Modellaufrufe der Zeile.</p>
 <table>
 <thead>
@@ -1273,7 +1606,7 @@ lässt den Kontext laufen, solange der Anbieter mitmacht. Genau das kann Qwen ni
 und genau daran stirbt er.</li>
 </ul>
 <hr />
-<h2>7. Offene Zeile: die Serving-Achse</h2>
+<h2 id="sec-7">7. Offene Zeile: die Serving-Achse</h2>
 <p>Die Diagnose aus Abschnitt 4.3 lautet „das Fenster ist zu klein&quot;. Die Gegenprobe dazu
 läuft noch: dieselbe <code>rec3</code>-Konfiguration auf einem <strong>größeren Fenster</strong>, erkauft über
 eine billigere Darstellung des Schlüssel-Wert-Zwischenspeichers (<code>kvarn_k4v2_g128</code>,
@@ -1284,7 +1617,7 @@ Gemessen auf local RTX 3090 host (RTX 3090), vLLM 0.27.1 mit syv-ai-Patches,
 allen 64 Fällen, und der Antwort-Hash ist <strong>byteidentisch</strong> mit dem der bf16-Läufe
 (<code>1c9a7c9afa9e</code>). Auf dieser Aufgabe kostet der 4/2-Bit-Cache keine einzige abweichende
 Ausgabe.</p>
-<h3>7.1 Wie groß darf das Fenster sein</h3>
+<h3 id="sec-7-1">7.1 Wie groß darf das Fenster sein</h3>
 <p>Der Zwischenspeicher-Pool ist <strong>nicht konstant</strong> — er wächst mit dem Fenster. Drei
 Messpunkte der Karte:</p>
 <table>
@@ -1316,7 +1649,7 @@ Messpunkte der Karte:</p>
 <p>Die Gerade <code>Pool ≈ 96.524 + 0,859 · Fenster</code> passt auf 0,5 %. Daraus folgt: Über zwei
 Sequenzen je Fenster kommt man erst unterhalb von etwa 84.600 Token — großes Fenster und
 Platz für zwei gleichzeitige Anfragen schließen sich auf dieser Karte aus.</p>
-<h3>7.2 Warum das für diese Zeile egal ist</h3>
+<h3 id="sec-7-2">7.2 Warum das für diese Zeile egal ist</h3>
 <p>Unser Preflight verlangte bisher zwei Sequenzen je Fenster. Diese Schwelle stammt aus der
 Zeit, als acht Zeilen gleichzeitig gegen denselben Endpunkt liefen, und wurde auf ein
 Einzelexperiment mechanisch weitergeschleppt. Die eigenen Traces widerlegen sie:</p>
@@ -1377,7 +1710,7 @@ verdrängt dann die eigene laufende Sequenz. Bei 1,60 sind es 78.060 freie Token
 Vierzehnfache. Sollte <code>num_preemptions_total</code> sich trotzdem bewegen, ist die Ursache
 vermutlich Druck auf den Prefix-Cache und nicht Nebenläufigkeit — der Hebel wäre dann
 <code>PREFIX_CACHE=0</code>, nicht ein größerer Pool.</p>
-<h3>7.3 Was die Zeile beantworten soll</h3>
+<h3 id="sec-7-3">7.3 Was die Zeile beantworten soll</h3>
 <p>Entscheidend ist nicht das Fenster, sondern Hermes' Kompaktierungsschwelle, die darunter
 passen muss:</p>
 <table>
@@ -1427,7 +1760,7 @@ einzelnen), sie erreicht aber den <strong>Kompressor</strong> und verkleinert do
 einer anderen das Ergebnis.</p>
 <p>Die Vergleichszeile bei 65.536 löst bei exakt 49.000 aus. Der Abstand zwischen beiden
 Zeilen ist also Faktor 1,76.</p>
-<h3>7.3b Was das große Fenster kostet — und warum man es nicht sauber trennen kann</h3>
+<h3 id="sec-7-3b">7.3b Was das große Fenster kostet — und warum man es nicht sauber trennen kann</h3>
 <p>Das größere Fenster ist auf dieser Karte nur mit dem 4/2-Bit-Cache zu haben, und der
 kostet Durchsatz. Bei gleicher <strong>mittlerer Sequenztiefe</strong> (Prompt plus halbe Antwort, also
 die Tiefe, die das Modell während des Erzeugens im Mittel gesehen hat):</p>
@@ -1495,7 +1828,7 @@ int8 — 12 % besser statt 7 % schlechter. Die naheliegende Erklärung ist der A
 Ein Agent, der eine bestehende Datei umschreibt, sagt zu großen Teilen voraus, was schon
 dasteht. Falls das stimmt, fällt der Akzeptanzverlust von KVarN bei genau dieser Art
 Arbeit nicht an.</p>
-<h3>7.3c Erstes Ergebnis: Runde 1 im direkten Vergleich</h3>
+<h3 id="sec-7-3c">7.3c Erstes Ergebnis: Runde 1 im direkten Vergleich</h3>
 <p>Dieselbe Konfiguration, dieselbe Aufgabe, dieselbe Runde — einmal im alten Fenster,
 einmal im neuen:</p>
 <table>
@@ -1575,7 +1908,7 @@ der Agent dann nicht eingelöst hat.</p>
 naheliegende Erzählung: <strong>Mehr Fenster heißt nicht besserer Build.</strong> Die These dieser
 Zeile ist auch eine andere — sie lautet <em>überlebt Qwen sieben Runden</em>, nicht <em>baut Qwen
 besser</em>. Die Antwort darauf steht noch aus; der Build wächst, und mit ihm der Prompt.</p>
-<h3>7.4 Die zweite Gegenprobe: eine frische Sitzung je Runde</h3>
+<h3 id="sec-7-4">7.4 Die zweite Gegenprobe: eine frische Sitzung je Runde</h3>
 <p>Wenn auch das größere Fenster die Zeile nicht durchbringt, läuft dieselbe Zeile ein
 zweites Mal — mit <strong>einer frischen Agentensitzung je Runde</strong> statt einer fortgesetzten.</p>
 <p>Der Gedanke dahinter ist einfach: Was die Runden tötet, ist nicht die Aufgabe, sondern
@@ -1588,7 +1921,7 @@ bleibt und nicht im Prompt klebt.</p>
 Modell, Fenster, Schwelle, Aufgabe, leeres Arbeitsverzeichnis zu Beginn — ist gleich.
 Der Nachfolgelauf startet automatisch, sobald der erste seine erste abgebrochene Runde
 hat, und er beendet sich bei seiner eigenen ersten abgebrochenen Runde selbst.</p>
-<h2>8. Was v4 anders machen sollte</h2>
+<h2 id="sec-8">8. Was v4 anders machen sollte</h2>
 <ol>
 <li><strong>Der Grader muss selbst starten können.</strong> <code>?autoplay=1</code> ist derzeit ein einzelner
 Ausfallpunkt: Greift der Haken nicht, misst der Grader einen Standbild-Titelschirm
@@ -1614,7 +1947,7 @@ es nicht. Wenn v4 Fleißarbeit messen will, muss die Rundenaufgabe sie einforder
 statt sie als einen von 24 Checks zu führen.</li>
 </ol>
 <hr />
-<h2>9. Wo alles liegt</h2>
+<h2 id="sec-9">9. Wo alles liegt</h2>
 <table>
 <thead>
 <tr>

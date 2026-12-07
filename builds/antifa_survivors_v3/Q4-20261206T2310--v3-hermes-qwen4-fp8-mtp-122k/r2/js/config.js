@@ -1,0 +1,309 @@
+/* ============================================================
+ * Antifa Survivors -- DATA CONFIG
+ * Everything the systems need is declared here as plain data.
+ * The engine reads these tables; nothing is hardcoded per weapon,
+ * enemy, passive or upgrade. Rounds 2..7 add rows, not code.
+ * ============================================================ */
+(function () {
+  'use strict';
+
+  var DATA = {};
+
+  /* ---------------- palette (canvas primitives) ---------------- */
+  DATA.palette = {
+    bg:          '#07070a',
+    ground:      '#0d0f14',
+    groundLine:  '#171b24',
+    playerHood:  '#181a20',
+    playerMask:  '#0b0b0e',
+    playerScarf: '#c8283c',
+    playerSkin:  '#c9a37e',
+    allyFlag:    '#c8283c',
+    allyBlack:   '#141418',
+    enemyBlue:   '#28428e',   // party blue -- the enemy faction color
+    enemyBlue2:  '#3557b5',
+    enemySkin:   '#d8b48f',
+    enemyDark:   '#191c24',
+    hp:          '#d8342c',
+    hpBg:        '#241014',
+    xp:          '#3fc7e8',
+    white:       '#f2efe8',
+    red:         '#c8283c'
+  };
+
+  /* ---------------- world ---------------- */
+  DATA.world = {
+    w: 3200, h: 3200,
+    playerRadius: 14,
+    playerHP: 130,
+    playerSpeed: 175,          // px/s
+    iframeTime: 0.7,           // post-hit invulnerability
+    hitWander: 55              // contact damage push
+  };
+
+  /* ---------------- XP curve ---------------- */
+  DATA.xp = {
+    base: 8,
+    perLevel: 6
+  };
+
+  /* ---------------- weapons ----------------
+   * kind drives the generic system that runs them:
+   *  'arc'   : sweeping melee arc in facing direction, hits once per swing
+   *  'orbit' : projectiles orbiting the player (R2+)
+   *  'aura'  : persistent radius (R2+)
+   *  'throw' : projectile with travel (R2+)
+   * Data only -- the dispatcher reads `kind`.
+   */
+  DATA.weapons = {
+    bat: {
+      id: 'bat',
+      name: 'Baseball bat',
+      kind: 'arc',
+      damage: 12,
+      cooldown: 0.62,          // seconds between swings
+      arc: Math.PI * 0.62,     // swing sweep angle
+      reach: 68,               // px from player centre
+      knock: 190,              // knockback impulse
+      swingTime: 0.16,         // animation + hit window
+      maxLevel: 8,
+      scaling: { damage: 0.18, cooldown: 0.035, reach: 0.03 },
+      priority: 1
+    },
+    brick: {
+      id: 'brick',
+      name: 'Brick',
+      kind: 'throw',           // auto-targets nearest, thrown projectile
+      damage: 14,
+      cooldown: 1.2,
+      projSpeed: 360,
+      projR: 5,
+      knock: 90,
+      maxLevel: 8,
+      scaling: { damage: 0.22, cooldown: 0.05 },
+      countPerLevels: [3, 6],  // +1 brick per throw at these levels
+      priority: 2
+    },
+    molotov: {
+      id: 'molotov',
+      name: 'Molotov Cocktail',
+      kind: 'pool',            // thrown, shatters into a burning pool
+      damage: 7,               // per tick
+      cooldown: 2.9,
+      projSpeed: 330,
+      poolR: 46,               // burning pool radius (scaled by area)
+      poolDur: 3.2,            // seconds the fire lasts
+      poolTick: 0.5,           // damage interval inside the pool
+      maxLevel: 8,
+      scaling: { damage: 0.2, area: 0.1, duration: 0.12 },
+      priority: 3
+    },
+    chain: {
+      id: 'chain',
+      name: 'Chain',
+      kind: 'chain',           // thrown out, returns, pierces both legs
+      damage: 8,
+      cooldown: 1.7,
+      speed: 400,
+      reach: 124,
+      knock: 60,
+      maxLevel: 8,
+      scaling: { damage: 0.2, reach: 0.045, cooldown: 0.04 },
+      priority: 4
+    }
+  };
+
+  /* ---------------- enemies ----------------
+   * kind drives AI; `behaviors` are opt-in modifiers the generic
+   * enemy system honours: 'charge' (dash at player), 'auraBuff',
+   * 'ranged', 'swarm' (spawn in packs), 'disguise' (nipster),
+   * 'podium' (boss), 'spread' (converts bystanders).
+   */
+  DATA.enemies = {
+    skinhead: {
+      id: 'skinhead',
+      name: 'Skinhead goon',
+      hp: 22,
+      speed: 78,
+      damage: 7,
+      radius: 13,
+      xp: 4,
+      behavior: ['charge'],
+      color: DATA.palette.enemyBlue,
+      skin: DATA.palette.enemySkin,
+      cost: 1
+    },
+    troll: {
+      id: 'troll',
+      name: 'Troll',
+      hp: 10,
+      speed: 104,
+      damage: 4,
+      radius: 9,
+      xp: 2,
+      behavior: ['swarm'],
+      color: '#4a7a3a',
+      cost: 1
+    },
+    suit: {
+      id: 'suit',
+      name: 'Suit',
+      hp: 70,
+      speed: 46,
+      damage: 5,
+      radius: 16,
+      xp: 9,
+      behavior: ['auraBuff'],
+      color: DATA.palette.enemyBlue,
+      cost: 3
+    },
+    propagandist: {
+      id: 'propagandist',
+      name: 'Propagandist',
+      hp: 26,
+      speed: 52,
+      damage: 9,
+      radius: 12,
+      xp: 8,
+      behavior: ['ranged'],
+      color: '#5b4a86',
+      cost: 3
+    },
+    torchbearer: {
+      id: 'torchbearer',
+      name: 'Torchbearer',
+      hp: 34,
+      speed: 40,
+      damage: 11,
+      radius: 15,
+      xp: 8,
+      behavior: ['march'],     // slow melee, marches in formation
+      color: '#7a3020',
+      skin: '#5a3028',
+      formation: true,         // spawns flank to flank
+      cost: 2
+    },
+    nipster: {
+      id: 'nipster',
+      name: 'Nipster',
+      hp: 18,
+      speed: 92,
+      damage: 6,
+      radius: 11,
+      xp: 6,
+      behavior: ['disguise'],
+      color: '#8a3a68',
+      cost: 2
+    },
+    kettle: {
+      id: 'kettle',
+      name: 'Kettle',
+      hp: 120,
+      speed: 24,
+      damage: 12,
+      radius: 20,
+      xp: 14,
+      behavior: ['blockade'],
+      color: '#33405e',
+      cost: 4
+    },
+    redner: {
+      id: 'redner',
+      name: 'Der Redner',
+      hp: 900,
+      speed: 30,
+      damage: 22,
+      radius: 26,
+      xp: 120,
+      behavior: ['podium', 'spawnWave'],
+      color: '#8e1f2e',
+      boss: true,
+      cost: 0
+    },
+    fonctionnaire: {
+      id: 'fonctionnaire',
+      name: 'Die Funktionairin',
+      hp: 1100,
+      speed: 27,
+      damage: 20,
+      radius: 26,
+      xp: 140,
+      behavior: ['podium', 'coordinate'],
+      color: '#5d2a68',
+      boss: true,
+      cost: 0
+    }
+  };
+
+  /* ---------------- passives ---------------- */
+  DATA.passives = {
+    toecaps: { id: 'toecaps', name: 'Steel toecaps',  effect: { damage: 0.15 } },
+    shoes:   { id: 'shoes',   name: 'Running shoes', effect: { speed: 0.12 } },
+    mask:    { id: 'mask',    name: 'Black bloc mask', effect: { armor: 1, slowAcquire: 0.15 } },
+    affinity:{ id: 'affinity',name: 'Affinity group', effect: { projectiles: 1 } },
+    adrenaline:{ id: 'adrenaline', name: 'Adrenaline', effect: { cooldown: 0.12 } },
+    spraypaint: { id: 'spraypaint', name: 'Spray paint', effect: { area: 0.2 } }
+  };
+
+  /* ---------------- upgrades offered on level-up ----------------
+   * Generated as data: one "new weapon" row per unowned weapon,
+   * one "+1 level" row per owned weapon (levels 1-8), plus passives. */
+  DATA.upgrades = {};
+  (function () {
+    var wids = Object.keys(DATA.weapons);
+    for (var i = 0; i < wids.length; i++) {
+      var wid = wids[i];
+      var w = DATA.weapons[wid];
+      DATA.upgrades[wid + '_new'] = {
+        id: wid + '_new', name: w.name, type: 'weapon', weapon: wid,
+        stat: 'new', amount: 1, weight: 10
+      };
+      DATA.upgrades[wid + '_lv'] = {
+        id: wid + '_lv', name: w.name + ' +1', type: 'weapon', weapon: wid,
+        stat: 'level', amount: 1, weight: 8
+      };
+    }
+    var pids = Object.keys(DATA.passives);
+    for (var j = 0; j < pids.length; j++) {
+      var p = DATA.passives[pids[j]];
+      DATA.upgrades['p_' + p.id] = {
+        id: 'p_' + p.id, name: p.name, type: 'passive', passive: p.id,
+        weight: 7
+      };
+    }
+    DATA.upgrades.hpUp = { id: 'hpUp', name: 'Solidarity medic', type: 'heal', amount: 30, weight: 6 };
+    DATA.upgrades.speedUp = { id: 'speedUp', name: 'Second wind', type: 'stat', stat: 'speed', amount: 12, weight: 5 };
+  })();
+
+  /* ---------------- waves ---------------- */
+  DATA.waves = {
+    // interval between enemy spawn groups; n = enemies per group
+    schedule: [
+      { at: 0,    every: 2.6, n: 3,  types: ['skinhead'] },
+      { at: 30,   every: 2.3, n: 5,  types: ['skinhead'] },
+      { at: 70,   every: 2.0, n: 7,  types: ['skinhead', 'troll'] },
+      { at: 120,  every: 1.8, n: 9,  types: ['skinhead', 'troll', 'suit'] },
+      { at: 190,  every: 1.6, n: 11, types: ['skinhead', 'troll', 'suit', 'propagandist'] },
+      { at: 280,  every: 1.4, n: 13, types: ['skinhead', 'troll', 'suit', 'propagandist', 'torchbearer'] },
+      { at: 400,  every: 1.2, n: 15, types: ['skinhead', 'troll', 'suit', 'propagandist', 'torchbearer', 'nipster'] },
+      { at: 540,  every: 1.0, n: 17, types: ['skinhead', 'troll', 'suit', 'propagandist', 'torchbearer', 'nipster', 'kettle'] },
+      { at: 30,   every: 12,  n: 3,  types: ['torchbearer'],  formation: true },
+      { at: 150,  every: 14,  n: 4,  types: ['troll'],        swarm: true }
+    ],
+    bossAt: [320, 900],        // boss spawn times
+    maxEnemies: 140
+  };
+
+  /* ---------------- autoplay weights ---------------- */
+  DATA.autoplay = {
+    // pick upgrade by weight when presented a choice
+    pickWeights: { hp: 1.0, damage: 1.4, cdr: 1.0, area: 0.5, speed: 0.8, projectile: 0.9 },
+    kiteRadius: 220,     // distance to keep from nearest threat
+    panicRadius: 90,      // sprint away when closer than this
+    engageRange: 340,     // stop fleeing when target is farther
+    preferable: ['propagandist', 'torchbearer', 'troll'] // ranged-ish priority
+  };
+
+  DATA.window = window;
+  window.GAME = DATA;
+})();
